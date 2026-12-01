@@ -77,6 +77,102 @@ def _status(row, runs):
     return "Queued" if state in ("queued", "scheduled", "deferred") else "Unknown"
 
 
+def _readable_runs(rows):
+    refs = {row.run_name for row in rows if row.run_name}
+    if not refs:
+        return {}
+    return dict(
+        frappe.get_list(
+            "Flow Run", filters={"name": ["in", list(refs)]}, fields=["name", "status"], as_list=True, limit=0
+        )
+    )
+
+
+def _names(names):
+    names = frappe.parse_json(names)
+    if (
+        not isinstance(names, list)
+        or not 1 <= len(names) <= 100
+        or not all(isinstance(n, str) and n for n in names)
+    ):
+        frappe.throw(_("Invalid selection."))
+    return list(dict.fromkeys(names))
+
+
+@frappe.whitelist()
+def row_statuses(target_doctype: str, names):
+    """One badge per readable row: newest active own batch, otherwise newest own batch."""
+    from frappe.query_builder import Order
+    from pypika.analytics import RowNumber
+
+    names = _names(names)
+    frappe.has_permission(BATCH, "read", throw=True)
+    frappe.has_permission(target_doctype, "read", throw=True)
+    item, batch, run = [frappe.qb.DocType(dt) for dt in (ITEM, BATCH, "Flow Run")]
+    rank = (
+        RowNumber()
+        .over(item.target_name)
+        .orderby(batch.creation, order=Order.desc)
+        .orderby(batch.name, order=Order.desc)
+    )
+    ranked = (
+        frappe.qb.from_(item)
+        .join(batch)
+        .on(batch.name == item.batch)
+        .left_join(run)
+        .on(run.name == item.run_name)
+        .select(
+            item.name,
+            item.target_name,
+            item.batch,
+            item.creation,
+            item.delivery,
+            item.run_name,
+            rank.as_("recency"),
+            run.status.as_("native_status"),
+        )
+        .where(
+            (batch.owner == frappe.session.user)
+            & (batch.target_doctype == target_doctype)
+            & item.target_name.isin(names)
+        )
+    ).as_("ranked")
+    # Use run state only to narrow candidates. The status actually displayed is
+    # projected below through the same Flow permissions as the history view.
+    rows = (
+        frappe.qb.from_(ranked)
+        .select(ranked.star)
+        .where(
+            (ranked.recency == 1)
+            | (ranked.delivery == "Queued")
+            | ranked.native_status.isin(["Running", "Paused"])
+        )
+        .orderby(ranked.recency)
+    ).run(as_dict=True)
+    if not rows:
+        return {}
+    batches = set(
+        frappe.get_list(BATCH, filters={"name": ["in", list({r.batch for r in rows})]}, pluck="name", limit=0)
+    )
+    readable = {
+        n
+        for n in {r.target_name for r in rows}
+        if frappe.db.exists(target_doctype, n) and frappe.has_permission(target_doctype, "read", n)
+    }
+    rows = [r for r in rows if r.batch in batches and r.target_name in readable]
+    runs = _readable_runs(rows)
+    result = {}
+    active = {"Queued", "Starting", "Running", "Paused"}
+    for r in rows:
+        current = result.get(r.target_name)
+        if current and current["status"] in active:
+            continue
+        status = _status(r, runs)
+        if r.recency == 1 or status in active:
+            result[r.target_name] = {"batch": r.batch, "status": status}
+    return result
+
+
 def _projection(batches, *, detail=False):
     counts = {name: Counter() for name in batches}
     details = []
@@ -89,16 +185,7 @@ def _projection(batches, *, detail=False):
         order_by="position asc",
         limit=0,
     )
-    refs = [row.run_name for row in rows if row.run_name]
-    runs = (
-        dict(
-            frappe.get_list(
-                "Flow Run", filters={"name": ["in", refs]}, fields=["name", "status"], as_list=True, limit=0
-            )
-        )
-        if refs
-        else {}
-    )
+    runs = _readable_runs(rows)
     for row in rows:
         status = _status(row, runs)
         counts[row.batch][status] += 1
@@ -130,13 +217,7 @@ def progress(batch: str):
 
 @frappe.whitelist()
 def summaries(names):
-    names = frappe.parse_json(names)
-    if (
-        not isinstance(names, list)
-        or not 1 <= len(names) <= 100
-        or not all(isinstance(n, str) for n in names)
-    ):
-        frappe.throw(_("Invalid batch selection."))
+    names = _names(names)
     batches = dict(
         frappe.get_list(
             BATCH,

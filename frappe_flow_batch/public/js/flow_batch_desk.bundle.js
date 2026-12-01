@@ -1,4 +1,6 @@
 /* global frappe, __, $ */
+import { selectionQueued } from "./row_status";
+
 (() => {
     const label = __("Process with Flow");
     const eligible = (dt) => frappe.boot.flow_batch_doctypes?.includes(dt);
@@ -45,6 +47,7 @@
                             expected_modified: trigger.modified}, freeze: true,
                     });
                     dialog.hide();
+                    selectionQueued();
                     frappe.msgprint({ title: __("Batch queued"), indicator: "green",
                         message: __("Queued {0} document(s) for Flow.", [message.queued]),
                         primary_action: { label: __("View progress"), action() {
@@ -71,7 +74,7 @@
             frm.page.add_action_item(label, () => {
                 if (frm.is_dirty()) return frappe.msgprint(__("Save the document before running Flow."));
                 return choose(frm.doctype, [frm.doc.name]);
-            });
+            }, false, "bot");
         }
     });
 
@@ -84,7 +87,7 @@
             addHistory(list.page, list.doctype);
             if (!eligible(list.doctype)) return;
             // Unlike add_action_item, this does not force the menu open with no selection.
-            list.page.add_actions_menu_item(label, () => choose(list.doctype, list.get_checked_items(true)));
+            list.page.add_actions_menu_item(label, () => choose(list.doctype, list.get_checked_items(true)), false, null, "bot");
         }
     }
     $(document).on("page-change.flow_batch", () => setTimeout(() => frappe.after_ajax(bindList), 0));

@@ -8,7 +8,7 @@
  "fields":[
   {"fieldname":"batch","fieldtype":"Link","options":"Flow Batch","label":"Batch","reqd":1,"search_index":1},
   {"fieldname":"position","fieldtype":"Int","label":"Selection position","reqd":1},
-  {"fieldname":"target_name","fieldtype":"Data","label":"Selected document","reqd":1},
+  {"fieldname":"target_name","fieldtype":"Data","label":"Selected document","reqd":1,"search_index":1},
   {"fieldname":"delivery","fieldtype":"Select","options":"Queued\nStarted\nSkipped\nFailed","default":"Queued","label":"Delivery","reqd":1},
   {"fieldname":"run_name","fieldtype":"Data","label":"Flow Run ID"}
  ],

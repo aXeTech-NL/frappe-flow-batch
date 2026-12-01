@@ -74,6 +74,20 @@ class TestSelection(IntegrationTestCase):
             first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
             second = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
         self.assertNotEqual(first, second)
+
+        def badges():
+            return history.row_statuses("ToDo", self.docs + ["not-selected"])
+
+        self.assertEqual(
+            badges(),
+            {
+                self.docs[0]: {"batch": second, "status": "Queued"},
+                self.docs[1]: {"batch": first, "status": "Queued"},
+            },
+        )
+        # An older active batch outranks a newer, already skipped submission.
+        frappe.db.set_value(history.ITEM, {"batch": second}, "delivery", "Skipped")
+        self.assertEqual(badges()[self.docs[0]], {"batch": first, "status": "Queued"})
         args = jobs.call_args_list[0].kwargs.copy()
         for k in ("enqueue_after_commit", "job_id"):
             args.pop(k)
@@ -88,14 +102,16 @@ class TestSelection(IntegrationTestCase):
             history.run_tracked_item(**args)
             start.assert_called_once()
         self.assertEqual(history.progress(first)["rows"][0]["run"], run.name)
+        self.assertEqual(badges()[self.docs[0]], {"batch": first, "status": "Running"})
         frappe.db.set_value("Flow Run", run.name, "status", "Completed")
         self.assertEqual(
-            history.summaries([first, second]), {first: {"Completed": 1, "Queued": 1}, second: {"Queued": 1}}
+            history.summaries([first, second]), {first: {"Completed": 1, "Queued": 1}, second: {"Skipped": 1}}
         )
         with patch("frappe_flow_batch.api.run_item", return_value=None):
             args["item_name"] = jobs.call_args_list[1].kwargs["item_name"]
             history.run_tracked_item(**args)
         self.assertEqual(history.progress(first)["counts"], {"Completed": 1, "Skipped": 1})
+        self.assertEqual(badges()[self.docs[0]], {"batch": second, "status": "Skipped"})
 
     def test_failed_start_survives_worker_rollback(self):
         with patch("frappe.enqueue") as jobs:
@@ -217,8 +233,10 @@ class TestSelection(IntegrationTestCase):
             self.assertEqual(history.progress(batch)["rows"][0]["target"], self.docs[0])
             frappe.db.set_value("ToDo", self.docs[0], "allocated_to", None)
             self.assertIsNone(history.progress(batch)["rows"][0]["target"])
+            self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             frappe.set_user("Administrator")
             self.assertEqual(history.summaries([batch]), {})
+            self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             with self.assertRaises(frappe.PermissionError):
                 history.progress(batch)
             frappe.set_user("Guest")
