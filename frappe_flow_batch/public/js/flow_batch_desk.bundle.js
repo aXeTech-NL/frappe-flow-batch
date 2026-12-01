@@ -4,7 +4,8 @@
     const eligible = (dt) => frappe.boot.flow_batch_doctypes?.includes(dt);
 
     function addHistory(page, dt) {
-        if (eligible(dt) || frappe.boot.flow_batch_history_doctypes?.includes(dt)) {
+        // Browsing my history is independent of permission to launch a trigger.
+        if (dt !== "Flow Batch" && frappe.model.can_read("Flow Batch")) {
             page.add_menu_item(__("View Flow batches"), () =>
                 frappe.set_route("List", "Flow Batch", { target_doctype: dt, owner: frappe.session.user }));
         }
@@ -91,7 +92,12 @@
     // Some views rebuild their standard menu after page-change. Populate its item
     // store before Desk snapshots it, also when the menu is opened via keyboard.
     const beforeMenu = event => {
-        if (event.target.closest?.(".menu-btn-group button")) bindList();
+        const button = event.target.closest?.(".menu-btn-group button");
+        if (!button) return;
+        bindList();
+        // A form toolbar can be rebuilt after form-refresh, including an embedded form.
+        const frm = window.cur_frm;
+        if (frm?.page?.menu_btn_group?.[0]?.contains(button)) addHistory(frm.page, frm.doctype);
     };
     for (const type of ["pointerdown", "keydown", "click"]) document.addEventListener(type, beforeMenu, true);
 })();
