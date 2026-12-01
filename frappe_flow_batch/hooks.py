@@ -6,6 +6,7 @@ app_email = ""
 app_license = "Apache-2.0"
 
 app_include_js = ["flow_batch_desk.bundle.js"]
+app_include_css = ["flow_batch_desk.bundle.css"]
 _item = "frappe_flow_batch.flow_batch.doctype.flow_batch_item.flow_batch_item"
 has_permission = {"Flow Batch Item": _item + ".has_permission"}
 permission_query_conditions = {"Flow Batch Item": _item + ".query_conditions"}

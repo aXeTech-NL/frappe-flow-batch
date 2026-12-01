@@ -23,11 +23,11 @@ function paint(list, data) {
         if (!name || !rect.height || rect.bottom < 0 || rect.top > height) continue;
         names.add(name);
         if (!item || badge) continue;
-        const title = __("Flow batch {0}: {1}", [item.batch, __(item.status)]);
+        const title = __("Your Flow batch {0}: {1}", [item.batch, __(item.status)]);
         $("<a>").addClass(`indicator-pill ${colors[item.status] || "gray"} mr-2`)
             .attr({ href: frappe.utils.get_form_link("Flow Batch", item.batch), title,
                 "aria-label": title, "data-flow-batch-badge": item.batch, "data-target": name, "data-status": item.status })
-            .append(frappe.utils.icon("bot", "sm"), document.createTextNode(" " + __(item.status)))
+            .append(frappe.utils.icon("bot", "sm"), $("<span>").addClass("flow-batch-status-text").text(__(item.status)))
             .on("click", e => e.stopPropagation()).prependTo(slot);
     }
     return [...names];
@@ -39,6 +39,10 @@ async function update() {
     if (document.hidden || !list?.$result?.[0] || list.parent !== frappe.container?.page ||
         !list.get_checkbox_docname || ![...(frappe.boot.flow_batch_doctypes || []),
             ...(frappe.boot.flow_batch_status_doctypes || [])].includes(dt)) return;
+    if (!list.$result.hasClass("flow-batch-status-list")) {
+        list.$result.addClass("flow-batch-status-list");
+        list.sync_right_width?.();
+    }
     if (state?.list !== list) state = { list, data: new Map(), next: 0 };
     const current = state;
     const names = paint(list, current.data);

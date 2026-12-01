@@ -1,0 +1,28 @@
+// Keep the activity rail the same width for the header, unprocessed rows and
+// processed rows. Status changes must not participate in flex column sizing.
+@media (min-width: 577px) {
+    .frappe-list .result.flow-batch-status-list {
+        --flow-badge-width: 7rem;
+
+        :is(.list-row, .list-row-head) > .level-right {
+            padding-inline-start: calc(12px + var(--flow-badge-width));
+        }
+        .list-row-head > .level-right {
+            min-width: var(--list-right-width);
+            justify-content: flex-end;
+        }
+        [data-flow-batch-badge] {
+            position: absolute;
+            inset-inline-start: 4px;
+            top: 50%;
+            transform: translateY(-50%);
+            max-width: var(--flow-badge-width);
+            margin: 0;
+        }
+        .flow-batch-status-text {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+}
