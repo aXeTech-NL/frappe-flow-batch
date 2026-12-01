@@ -88,4 +88,10 @@
     }
     $(document).on("page-change.flow_batch", () => setTimeout(() => frappe.after_ajax(bindList), 0));
     $(document).on("change.flow_batch", ".list-row-checkbox, .list-check-all", bindList);
+    // Some views rebuild their standard menu after page-change. Populate its item
+    // store before Desk snapshots it, also when the menu is opened via keyboard.
+    const beforeMenu = event => {
+        if (event.target.closest?.(".menu-btn-group button")) bindList();
+    };
+    for (const type of ["pointerdown", "keydown", "click"]) document.addEventListener(type, beforeMenu, true);
 })();

@@ -97,6 +97,28 @@ class TestSelection(IntegrationTestCase):
             history.run_tracked_item(**args)
         self.assertEqual(history.progress(first)["counts"], {"Completed": 1, "Skipped": 1})
 
+    def test_failed_start_survives_worker_rollback(self):
+        with patch("frappe.enqueue") as jobs:
+            batch = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
+        args = jobs.call_args.kwargs.copy()
+        for k in ("job_id", "enqueue_after_commit"):
+            args.pop(k)
+        # In production the receipt was committed in the HTTP request. Model a
+        # separate worker transaction with a savepoint, without committing fixtures.
+        frappe.db.savepoint("worker_start")
+        rollback = frappe.db.rollback
+        with (
+            patch.object(frappe.db, "rollback", side_effect=lambda: rollback(save_point="worker_start")),
+            patch.object(frappe.db, "commit"),
+            patch("frappe_flow_batch.api.run_item", side_effect=ValueError("private agent error")),
+            self.assertRaises(ValueError),
+        ):
+            history.run_tracked_item(**args)
+        row = history.progress(batch)["rows"][0]
+        self.assertEqual(row["status"], "Failed")
+        self.assertIsNone(row["run"])
+        self.assertNotIn("private agent error", str(row))
+
     def test_reject_entire_invalid_selection(self):
         with patch("frappe.enqueue") as enqueue:
             for names in ([], self.docs * 13, [1]):
