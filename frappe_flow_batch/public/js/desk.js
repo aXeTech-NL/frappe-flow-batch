@@ -1,0 +1,73 @@
+/* global frappe, __, $ */
+(() => {
+    const label = __("Process with Flow");
+    const eligible = (dt) => frappe.boot.flow_batch_doctypes?.includes(dt);
+
+    async function choose(doctype, names) {
+        if (!names.length || names.length > 25) {
+            frappe.msgprint(__("Select between 1 and 25 documents."));
+            return;
+        }
+        const { message: triggers } = await frappe.call("frappe_flow_batch.api.choices", {
+            target_doctype: doctype,
+        });
+        if (!triggers?.length) {
+            frappe.msgprint(__("No manual Flow trigger is available for this DocType and user."));
+            return;
+        }
+        const dialog = new frappe.ui.Dialog({
+            title: __("Run Flow trigger on {0} document(s)", [names.length]),
+            fields: [
+                { fieldname: "trigger", fieldtype: "Select", label: __("Trigger · Agent"), reqd: 1,
+                    default: triggers[0].name,
+                    options: triggers.map((t) => ({value: t.name, label: frappe.utils.escape_html(`${t.title || t.name} · ${t.agent}`)})),
+                    onchange() { showSkills(this.get_value()); } },
+                { fieldname: "skills", fieldtype: "HTML" },
+                { fieldname: "actor", fieldtype: "Data", label: __("Run as"), read_only: 1,
+                    default: frappe.session.user, description: __("Tools run with this user’s permissions and automatic approval. Flow skips documents that do not meet the trigger condition.") },
+            ],
+            primary_action_label: __("Queue runs"),
+            async primary_action(values) {
+                const trigger = triggers.find((t) => t.name === values.trigger);
+                dialog.disable_primary_action();
+                try {
+                    const { message } = await frappe.call({
+                        method: "frappe_flow_batch.api.enqueue_selection",
+                        args: {trigger: trigger.name, target_doctype: doctype, names,
+                            expected_modified: trigger.modified}, freeze: true,
+                    });
+                    dialog.hide();
+                    frappe.show_alert({message: __("Queued {0} document(s) for Flow.", [message.queued]), indicator: "green"});
+                } finally {
+                    dialog.enable_primary_action();
+                }
+            },
+        });
+        function showSkills(name) {
+            const skills = triggers.find((t) => t.name === name)?.skills || [];
+            dialog.fields_dict.skills.$wrapper.text(__("Available skills: {0}", [skills.join(", ") || __("None")]));
+        }
+        showSkills(triggers[0].name);
+        dialog.show();
+    }
+
+    $(document).on("form-refresh.flow_batch", (_event, frm) => {
+        if (eligible(frm.doctype) && !frm.is_new()) {
+            frm.page.add_action_item(label, () => {
+                if (frm.is_dirty()) return frappe.msgprint(__("Save the document before running Flow."));
+                return choose(frm.doctype, [frm.doc.name]);
+            });
+        }
+    });
+
+    function bindList() {
+        const [view, dt, mode] = frappe.get_route();
+        const list = window.cur_list;
+        if (view === "List" && (!mode || mode === "List") && eligible(dt) && list?.doctype === dt && list.page?.actions) {
+            // Unlike add_action_item, this does not force the menu open with no selection.
+            list.page.add_actions_menu_item(label, () => choose(dt, list.get_checked_items(true)));
+        }
+    }
+    $(document).on("page-change.flow_batch", () => setTimeout(() => frappe.after_ajax(bindList), 0));
+    $(document).on("change.flow_batch", ".list-row-checkbox, .list-check-all", bindList);
+})();

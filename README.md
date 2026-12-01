@@ -1,6 +1,27 @@
 # frappe-flow-batch
 Run Frappe Flow agents on documents selected from Desk forms and lists.
 
+## Try it on a test site
+
+Requires Frappe v16 with native Flow (v16.60.2 or newer), a configured Flow agent, and a running default worker. No separate service or domain app is required.
+
+```sh
+bench get-app https://github.com/aXeTech-NL/frappe-flow-batch
+bench --site YOUR_TEST_SITE install-app frappe_flow_batch
+```
+
+1. On a trusted, enabled **Flow Trigger** for a DocType Event, check **Allow manual runs from Desk**, save and reload Desk. This opt-in does **not** disable its normal document-event runs. Deletion and scheduled triggers cannot be run on a selection.
+2. Open a saved form or check up to 25 rows in its List. Choose **Actions → Process with Flow**. The count is the explicit selection, never all filter results.
+3. Review the trigger, agent, available skills and executing identity, then choose **Queue runs**. This queues one attempt per distinct name. Workers use the saved document at execution time, not a snapshot. A false condition, or a record deleted or no longer readable, skips the run. Inspect native **Flow Runs** for runs that started; queue acceptance does not mean they all started or succeeded.
+
+Only a Flow User or System Manager who can read the trigger, its agent, and every selected record can submit it. The trigger must run as that same user (`run_as`, or its owner if unset). Multi-record requests also require the user's Bulk Actions setting. Workers recheck authorization and reject changed triggers. **Native trigger sessions auto-approve tools**: use a read-only or proposal-only agent if writes or publication are not intended. The app does not change the agent's tool policy.
+
+This first release has no filter-wide mode, resumable batches or cross-request deduplication: submitting the same selection twice can start new runs.
+
+### Integration tests
+
+On a disposable test site with tests enabled, run `bench --site YOUR_TEST_SITE run-tests --module frappe_flow_batch.flow_batch.test_selection`. Tests use real documents and native trigger evaluation, with no external model calls.
+
 ## Release and deployment policy
 
 Changes to `main` go through a reviewed pull request. Production deployments from GitHub Actions must target the `production` environment and run from `main`. GitHub holds the job for approval; the person who starts the deployment cannot approve it. Keep deployment credentials in environment secrets (or scope cloud OIDC trust to this repository's `production` environment), never in repository-level secrets. This repository does not yet ship a deployment workflow.

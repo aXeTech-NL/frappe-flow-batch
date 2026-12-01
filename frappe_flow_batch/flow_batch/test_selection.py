@@ -1,0 +1,149 @@
+import json
+from unittest.mock import patch
+
+import frappe
+from frappe.flow.doctype.flow_agent.flow_agent import FlowAgent
+from frappe.tests import IntegrationTestCase
+
+from frappe_flow_batch import api
+from frappe_flow_batch.setup import OPT_IN
+
+
+class TestSelection(IntegrationTestCase):
+    def setUp(self):
+        self.docs = [
+            frappe.get_doc(doctype="ToDo", description=text).insert().name for text in ("one", "two")
+        ]
+        self.model = frappe.get_doc(
+            doctype="Flow Model",
+            title="Batch test model",
+            model_id="openai/gpt-4o-mini",
+            enabled=1,
+        ).insert()
+        agent = frappe.get_doc(
+            doctype="Flow Agent",
+            title="Batch test agent",
+            model=self.model.name,
+            instructions="Review.",
+            enabled=1,
+        ).insert()
+        self.trigger = frappe.get_doc(
+            {
+                "doctype": "Flow Trigger",
+                "title": "Batch test trigger",
+                "agent": agent.name,
+                "enabled": 1,
+                "event": "DocType Event",
+                "doc_event": "on_update",
+                "target_doctype": "ToDo",
+                "prompt_template": "Review {{ doc.name }}",
+                OPT_IN: 1,
+            }
+        ).insert()
+        self.args = {
+            "trigger": self.trigger.name,
+            "target_doctype": "ToDo",
+            "expected_modified": str(self.trigger.modified),
+        }
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+        frappe.db.rollback()
+
+    def test_selected_documents_reach_native_flow(self):
+        choices = api.choices("ToDo")
+        self.assertIn(self.trigger.name, [t["name"] for t in choices])
+        with patch("frappe.enqueue") as enqueue:
+            self.assertEqual(
+                api.enqueue_selection(names=json.dumps([*self.docs, self.docs[0]]), **self.args),
+                {"queued": 2},
+            )
+        with patch.object(FlowAgent, "run", return_value=frappe._dict(name="mock-run")) as run:
+            for call, name in zip(enqueue.call_args_list, self.docs, strict=True):
+                args = call.kwargs.copy()
+                self.assertTrue(args.pop("enqueue_after_commit"))
+                self.assertEqual(api.run_item(**args), "mock-run")
+                self.assertEqual(run.call_args.args[0], f"Review {name}")
+                self.assertEqual(run.call_args.kwargs["reference_name"], name)
+                self.assertEqual(run.call_args.kwargs["source"], "Trigger")
+
+    def test_reject_entire_invalid_selection(self):
+        with patch("frappe.enqueue") as enqueue:
+            for names in ([], self.docs * 13, [1]):
+                with self.assertRaises(frappe.ValidationError):
+                    api.enqueue_selection(names=names, **self.args)
+            with self.assertRaises(frappe.DoesNotExistError):
+                api.enqueue_selection(names=[self.docs[0], "not-a-real-todo"], **self.args)
+            enqueue.assert_not_called()
+
+    def test_deny_unapproved_mismatched_and_cross_user_triggers(self):
+        for field, value in [
+            (OPT_IN, 0),
+            ("target_doctype", "User"),
+            ("run_as", "somebody@example.com"),
+            ("enabled", 0),
+            ("doc_event", "on_trash"),
+        ]:
+            with self.subTest(field=field), patch("frappe.enqueue") as enqueue:
+                frappe.db.set_value(
+                    "Flow Trigger",
+                    self.trigger.name,
+                    field,
+                    value,
+                    update_modified=False,
+                )
+                with self.assertRaises(frappe.PermissionError):
+                    api.enqueue_selection(names=self.docs, **self.args)
+                enqueue.assert_not_called()
+                frappe.db.set_value(
+                    "Flow Trigger",
+                    self.trigger.name,
+                    field,
+                    self.trigger.get(field),
+                    update_modified=False,
+                )
+
+    def test_requester_must_have_flow_access_and_read_every_record(self):
+        user = (
+            frappe.get_doc(
+                {
+                    "doctype": "User",
+                    "email": "batch-reader@example.invalid",
+                    "first_name": "Reader",
+                    "send_welcome_email": 0,
+                    "roles": [{"role": "Flow User"}],
+                }
+            )
+            .insert()
+            .name
+        )
+        frappe.db.set_value("ToDo", self.docs[0], "allocated_to", user)
+        frappe.db.set_value(
+            "Flow Trigger", self.trigger.name, {"owner": user, "run_as": user}, update_modified=False
+        )
+        frappe.set_user(user)
+        with patch("frappe.enqueue") as enqueue:
+            with self.assertRaises(frappe.PermissionError):
+                api.enqueue_selection(names=self.docs, **self.args)
+            enqueue.assert_not_called()
+            self.assertEqual(api.enqueue_selection(names=self.docs[:1], **self.args), {"queued": 1})
+            frappe.set_user("Guest")
+            with self.assertRaises(frappe.PermissionError):
+                api.enqueue_selection(names=self.docs[:1], **self.args)
+            enqueue.assert_called_once()
+
+    def test_worker_rechecks_trigger_and_native_condition(self):
+        args = dict(**self.args, requested_by=frappe.session.user, target_name=self.docs[0])
+        frappe.db.set_value(
+            "Flow Trigger",
+            self.trigger.name,
+            "condition",
+            "False",
+            update_modified=False,
+        )
+        with patch.object(FlowAgent, "run") as run:
+            self.assertIsNone(api.run_item(**args))
+            run.assert_not_called()
+        frappe.db.set_value("Flow Trigger", self.trigger.name, OPT_IN, 0)
+        with self.assertRaises(frappe.PermissionError):
+            api.run_item(**args)
