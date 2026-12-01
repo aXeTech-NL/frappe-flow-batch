@@ -11,27 +11,15 @@ bench get-app --branch feat/run-selected-trigger https://github.com/aXeTech-NL/f
 bench --site YOUR_TEST_SITE install-app frappe_flow_batch
 ```
 
-1. In Desk, open a trusted, enabled **Flow Trigger** and choose **DocType Event** plus the target DocType. Under **Doc events**, select **Manual** alone for a trigger that never starts from document events. Add lifecycle events only if it should also run automatically. Save and reload Desk. Existing single-event triggers and scheduled triggers keep their behavior. A manual invocation uses the live document; an automatic `on_trash` invocation uses Flow’s deletion snapshot. The standalone `/flow` settings editor requires frontend support for the multi-picker; on stock Frappe configure these combinations in Desk.
+1. In Desk, open a trusted, enabled **Flow Trigger** and choose **DocType Event** plus the target DocType. Under **Doc events**, select **Manual** alone for a trigger that never starts from document events. Add lifecycle events only if it should also run automatically. Save and reload Desk. Existing single-event triggers and scheduled triggers keep their behavior. A manual invocation uses the live document; an automatic `on_trash` invocation uses Flow’s deletion snapshot. The full-page `/flow` settings editor offers the same event choices.
 2. Open a saved form or check up to 25 rows in its List. Choose **Actions → Process with Flow**. The count is the explicit selection, never all filter results.
 3. Review the trigger, agent, available skills and executing identity, then choose **Queue runs**. This queues one attempt per distinct name. Workers use the saved document at execution time, not a snapshot. A false condition, or a record deleted or no longer readable, skips the run. Open **View progress** for the receipt. Each submission creates its own **Flow Batch**, even when the selection is identical. In the source form or list, **… → View Flow batches** opens your history for that DocType without requiring a selection. The list shows the latest batch first. Open one to see each item's queue, skip, failure or native Flow Run status and a link to the run if you can read it. The detail refreshes while work is active. `Unknown` means delivery can no longer be verified, not that processing succeeded. Only submissions made after installing batch history have receipts.
 
-### Enable the native `/flow` UI (optional)
+### Batches in Flow, by default
 
-Desk works immediately after app installation. To also get **Flow → Batches**, direct receipt links in Flow, and the **Manual** event picker in Flow settings, use the bundled adapter. No files from another repository are needed. From the **Bench root**, with the app installed, a writable Frappe source checkout and the Node/Yarn toolchain used by that Flow version:
+The normal Bench asset build includes **Flow → Batches**, the **Manual** picker in Flow settings, and row status badges in Desk. There is no separate activation command or site setting. If rebuilding manually, run `bench build --app frappe_flow_batch`, then clear site cache and restart as usual. `/flow/batches` lists your own submissions; `/flow/batches/<batch>` shows live per-document progress. No receipt migration is needed.
 
-```sh
-adapter=apps/frappe_flow_batch/frappe_flow_batch/integrations/flow/integrate.sh
-bash "$adapter" --check               # read-only compatibility check
-bash "$adapter" --build               # apply source patches, install locked Flow deps and build Flow
-bench --site YOUR_TEST_SITE set-config flow_batch_in_flow 1
-bench --site YOUR_TEST_SITE clear-cache
-```
-
-Restart your Bench processes normally and reload the browser. `/flow/batches` lists your own batches; `/flow/batches/<batch>` shows live per-document progress. Existing receipts need no migration. Until the site flag is enabled, Desk links still use Desk receipts.
-
-**Build scope and upgrades:** Flow currently has no frontend route/form plugin hook. The adapter modifies the shared `apps/frappe` source and builds shared assets; do this in your development checkout or image build, not in an immutable running container. For a separate asset pipeline use `--apply` instead of `--build`, then run your Flow build. Enable the site flag only after deployment of matching assets. The Batches page requires the app, site flag and read access; the Flow event picker requires the app's trigger fields. Sites without the app keep the stock UI. Compatibility is checked against the actual source, not assumed for every v16 release. Re-run `--check` on clean framework upgrades; if it rejects a hunk or a differing `BatchPage.vue`, stop and review rather than forcing it.
-
-**Rollback:** set `flow_batch_in_flow` to `0` and clear cache to return the site's links to Desk. To remove the frontend changes for the whole bench, rebuild from a clean framework checkout without the adapter, then restart. This does not remove any receipts.
+The build uses the installed Frappe Flow frontend and its Node/Yarn toolchain, extends a temporary copy, and registers a separate island under this app's asset keys. No framework source edits, framework asset overrides or runtime compiler are needed. A site with this app selects the extended island via a website context hook; sites without it keep stock Flow. Build in your normal image/asset pipeline and rebuild on framework upgrades: if Flow's frontend is incompatible, the build fails rather than modifying the framework. For upgrades from an earlier PR preview that used the in-place adapter, restore the original framework sources and rebuild stock Flow once; `flow_batch_in_flow` is no longer used.
 
 Desk marks **Process with Flow** with its native robot icon. In lists, the same icon beside an affected row shows the status of your newest active batch for that document (or your most recent batch if none is active). Click it to open the receipt. Unprocessed rows remain unmarked; the badge is independent of the checkbox selection and the document’s own status.
 

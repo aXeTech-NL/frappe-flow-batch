@@ -66,12 +66,3 @@ index 4910efb..ae68f54 100644
 -				: `${doc.agent} · ${doc.target_doctype} ${doc.doc_event}`,
 +				: `${doc.agent} · ${doc.target_doctype} ${[doc.custom_flow_batch_allow_manual && __('Manual'), doc.doc_event, doc.custom_flow_batch_extra_events].filter(Boolean).join(', ')}`,
  		fields: [
-diff --git a/frappe/flow/api/api.py b/frappe/flow/api/api.py
-index a7dae3f..e4aae5b 100644
---- a/frappe/flow/api/api.py
-+++ b/frappe/flow/api/api.py
-@@ -87,2 +87,4 @@ def boot() -> dict[str, Any]:
- 		"file_types": sorted(FILE_EXTENSIONS),
-+		"batch_events": "frappe_flow_batch" in frappe.get_installed_apps()
-+		and frappe.get_meta("Flow Trigger").has_field("custom_flow_batch_extra_events"),
- 		"prefs": _user_prefs(),

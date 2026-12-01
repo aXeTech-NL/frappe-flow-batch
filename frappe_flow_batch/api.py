@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 
 from . import history
+from .flow_ui import island_assets
 from .setup import OPT_IN
 
 MAX_SELECTED = 25
@@ -51,7 +52,7 @@ def _choices(target_doctype=None):
 
 def boot_session(bootinfo):
     bootinfo.flow_batch_doctypes = sorted({r.target_doctype for r in _choices() if r.target_doctype})
-    bootinfo.flow_batch_in_flow = frappe.utils.cint(frappe.conf.flow_batch_in_flow)
+    bootinfo.flow_batch_in_flow = bool(frappe.has_permission("Flow Session", "read") and all(island_assets()))
     bootinfo.flow_batch_status_doctypes = []
     if _actor_allowed() and frappe.db.table_exists(history.BATCH):
         bootinfo.flow_batch_status_doctypes = frappe.get_list(

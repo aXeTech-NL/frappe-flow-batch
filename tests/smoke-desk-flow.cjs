@@ -78,6 +78,9 @@ const { chromium } = require("playwright");
 		await page.getByText(`Target DocType: ${dt}`, { exact: true }).waitFor();
 		await page.goto(`${base}/flow`);
 		await page.getByRole('button', { name: 'Batches', exact: true }).click();
+		assert.ok(await page.evaluate(() => performance.getEntriesByType('resource').some(e =>
+			new URL(e.name).pathname.startsWith('/assets/frappe_flow_batch/dist/flow/frappe_flow_batch.chat.island.'))),
+			'Full-page Flow should load the app build, not a patched framework asset');
 		await page.getByRole('heading', { name: 'My batches' }).waitFor();
 		assert.equal(new URL(page.url()).pathname, '/flow/batches');
 		console.log('PASS Desk and Flow: scoped history, live row badge, reloadable detail and native Batches entry; no run started');

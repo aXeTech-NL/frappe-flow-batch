@@ -62,17 +62,3 @@ index 6b5cd7a..5bf2f2f 100644
  	{ path: `/:kind(${kinds})/:record`, name: "records", component: { render: () => null } },
  	{ path: "/:rest(.*)", redirect: "/" },
  ];
-diff --git a/frappe/flow/api/api.py b/frappe/flow/api/api.py
-index a7dae3f..93912bf 100644
---- a/frappe/flow/api/api.py
-+++ b/frappe/flow/api/api.py
-@@ -90,6 +90,9 @@ def boot() -> dict[str, Any]:
- 		"user": frappe.db.get_value(
- 			"User", frappe.session.user, ["name", "full_name", "email", "user_image"], as_dict=True
- 		),
-+		"batch_history": bool(frappe.utils.cint(frappe.conf.flow_batch_in_flow))
-+		and "frappe_flow_batch" in frappe.get_installed_apps()
-+		and frappe.has_permission("Flow Batch", "read"),
- 		"permissions": {
- 			doctype: [
- 				ptype

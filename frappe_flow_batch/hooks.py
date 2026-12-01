@@ -5,6 +5,9 @@ app_description = "Run Flow triggers on selected Desk documents"
 app_email = ""
 app_license = "Apache-2.0"
 
+after_app_build = "frappe_flow_batch.build.build_flow"
+update_website_context = "frappe_flow_batch.flow_ui.update_context"
+
 app_include_js = ["flow_batch_desk.bundle.js"]
 app_include_css = ["flow_batch_desk.bundle.css"]
 _item = "frappe_flow_batch.flow_batch.doctype.flow_batch_item.flow_batch_item"
