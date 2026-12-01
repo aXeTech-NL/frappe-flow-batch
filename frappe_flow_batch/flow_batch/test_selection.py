@@ -3,10 +3,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.flow.doctype.flow_agent.flow_agent import FlowAgent
+from frappe.flow.triggers import dispatch
 from frappe.tests import IntegrationTestCase
 
 from frappe_flow_batch import api
-from frappe_flow_batch.setup import OPT_IN
+from frappe_flow_batch.events import DOC_EVENTS, dispatch_extra
+from frappe_flow_batch.setup import EXTRA, OPT_IN
 
 
 class TestSelection(IntegrationTestCase):
@@ -82,7 +84,7 @@ class TestSelection(IntegrationTestCase):
             ("target_doctype", "User"),
             ("run_as", "somebody@example.com"),
             ("enabled", 0),
-            ("doc_event", "on_trash"),
+            ("event", "Scheduled"),
         ]:
             with self.subTest(field=field), patch("frappe.enqueue") as enqueue:
                 frappe.db.set_value(
@@ -102,6 +104,39 @@ class TestSelection(IntegrationTestCase):
                     self.trigger.get(field),
                     update_modified=False,
                 )
+
+    def test_manual_only_never_matches_lifecycle_events(self):
+        self.trigger.doc_event = ""
+        self.trigger.save()
+        self.args["expected_modified"] = str(self.trigger.modified)
+        target = frappe.get_doc("ToDo", self.docs[0])
+        with patch("frappe.enqueue") as enqueue:
+            for event in DOC_EVENTS:
+                dispatch(target, event)
+                dispatch_extra(target, event)
+            enqueue.assert_not_called()
+            self.assertEqual(api.enqueue_selection(names=[target.name], **self.args), {"queued": 1})
+
+    def test_mixed_events_match_exactly_once_and_can_be_removed(self):
+        self.trigger.set(EXTRA, "on_submit,on_trash")
+        self.trigger.save()
+        target = frappe.get_doc("ToDo", self.docs[0])
+        for event in DOC_EVENTS:
+            with self.subTest(event=event), patch("frappe.enqueue") as enqueue:
+                dispatch(target, event)
+                dispatch_extra(target, event)
+                self.assertEqual(enqueue.call_count, int(event in ("on_update", "on_submit", "on_trash")))
+                if event == "on_trash":
+                    self.assertEqual(enqueue.call_args.kwargs["deleted_doc"]["name"], target.name)
+        self.trigger.set(EXTRA, "")
+        self.trigger.save()
+        with patch("frappe.enqueue") as enqueue:
+            dispatch_extra(target, "on_submit")
+            enqueue.assert_not_called()
+        self.trigger.doc_event = ""
+        self.trigger.set(OPT_IN, 0)
+        with self.assertRaises(frappe.ValidationError):
+            self.trigger.save()
 
     def test_requester_must_have_flow_access_and_read_every_record(self):
         user = (

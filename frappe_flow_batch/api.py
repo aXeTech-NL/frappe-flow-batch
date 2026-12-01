@@ -8,8 +8,6 @@ from frappe import _
 from .setup import OPT_IN
 
 MAX_SELECTED = 25
-# A deleted-document snapshot cannot be reconstructed by selecting a live row.
-LIVE_EVENTS = ("after_insert", "on_update", "on_submit", "on_cancel")
 
 
 def _actor_allowed():
@@ -24,7 +22,6 @@ def _choices(target_doctype=None):
         OPT_IN: 1,
         "enabled": 1,
         "event": "DocType Event",
-        "doc_event": ["in", LIVE_EVENTS],
     }
     if target_doctype:
         filters["target_doctype"] = target_doctype
@@ -82,7 +79,6 @@ def _check_trigger(trigger, target_doctype, expected_modified, *, lock=False):
         doc.enabled
         and doc.get(OPT_IN)
         and doc.event == "DocType Event"
-        and doc.doc_event in LIVE_EVENTS
         and doc.target_doctype == target_doctype
         and (doc.run_as or doc.owner) == frappe.session.user
     ):

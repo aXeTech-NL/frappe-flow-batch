@@ -10,7 +10,7 @@ bench get-app https://github.com/aXeTech-NL/frappe-flow-batch
 bench --site YOUR_TEST_SITE install-app frappe_flow_batch
 ```
 
-1. On a trusted, enabled **Flow Trigger** for a DocType Event, check **Allow manual runs from Desk**, save and reload Desk. This opt-in does **not** disable its normal document-event runs. Deletion and scheduled triggers cannot be run on a selection.
+1. In Desk, open a trusted, enabled **Flow Trigger** and choose **DocType Event** plus the target DocType. Under **Doc events**, select **Manual** alone for a trigger that never starts from document events. Add lifecycle events only if it should also run automatically. Save and reload Desk. Existing single-event triggers and scheduled triggers keep their behavior. A manual invocation uses the live document; an automatic `on_trash` invocation uses Flow’s deletion snapshot. The standalone `/flow` settings editor requires frontend support for the multi-picker; on stock Frappe configure these combinations in Desk.
 2. Open a saved form or check up to 25 rows in its List. Choose **Actions → Process with Flow**. The count is the explicit selection, never all filter results.
 3. Review the trigger, agent, available skills and executing identity, then choose **Queue runs**. This queues one attempt per distinct name. Workers use the saved document at execution time, not a snapshot. A false condition, or a record deleted or no longer readable, skips the run. Inspect native **Flow Runs** for runs that started; queue acceptance does not mean they all started or succeeded.
 

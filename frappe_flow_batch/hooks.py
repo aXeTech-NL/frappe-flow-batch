@@ -10,3 +10,11 @@ after_install = "frappe_flow_batch.setup.install"
 after_migrate = "frappe_flow_batch.setup.install"
 before_uninstall = "frappe_flow_batch.setup.uninstall"
 boot_session = "frappe_flow_batch.api.boot_session"
+doctype_js = {"Flow Trigger": "public/js/flow_trigger.js"}
+extend_doctype_class = {"Flow Trigger": ["frappe_flow_batch.events.FlowTriggerEventsMixin"]}
+doc_events = {
+    "*": {
+        event: "frappe_flow_batch.events.dispatch_extra"
+        for event in ("after_insert", "on_update", "on_submit", "on_cancel", "on_trash")
+    }
+}
