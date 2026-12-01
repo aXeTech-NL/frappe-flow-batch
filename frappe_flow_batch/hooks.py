@@ -9,7 +9,8 @@ app_include_js = ["/assets/frappe_flow_batch/js/desk.js"]
 after_install = "frappe_flow_batch.setup.install"
 after_migrate = "frappe_flow_batch.setup.install"
 before_uninstall = "frappe_flow_batch.setup.uninstall"
-boot_session = "frappe_flow_batch.api.boot_session"
+# Recompute on Desk reload even if Frappe reuses the user's cached boot payload.
+extend_bootinfo = "frappe_flow_batch.api.boot_session"
 doctype_js = {"Flow Trigger": "public/js/flow_trigger.js"}
 extend_doctype_class = {"Flow Trigger": ["frappe_flow_batch.events.FlowTriggerEventsMixin"]}
 doc_events = {

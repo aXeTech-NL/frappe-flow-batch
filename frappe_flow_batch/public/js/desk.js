@@ -61,11 +61,13 @@
     });
 
     function bindList() {
-        const [view, dt, mode] = frappe.get_route();
         const list = window.cur_list;
-        if (view === "List" && (!mode || mode === "List") && eligible(dt) && list?.doctype === dt && list.page?.actions) {
+        // Split and other ListView variants may use their own route (even a Form route).
+        // Bind to the visible list page, never a cached list for a different page.
+        if (list?.parent === frappe.container?.page && list?.page?.actions &&
+            typeof list.get_checked_items === "function" && eligible(list.doctype)) {
             // Unlike add_action_item, this does not force the menu open with no selection.
-            list.page.add_actions_menu_item(label, () => choose(dt, list.get_checked_items(true)));
+            list.page.add_actions_menu_item(label, () => choose(list.doctype, list.get_checked_items(true)));
         }
     }
     $(document).on("page-change.flow_batch", () => setTimeout(() => frappe.after_ajax(bindList), 0));
