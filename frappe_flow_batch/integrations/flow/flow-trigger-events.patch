@@ -1,0 +1,77 @@
+diff --git a/flow/frontend/src/settings/FieldControl.vue b/flow/frontend/src/settings/FieldControl.vue
+index c8ac481..10675fb 100644
+--- a/flow/frontend/src/settings/FieldControl.vue
++++ b/flow/frontend/src/settings/FieldControl.vue
+@@ -116,2 +116,14 @@
+ 
++	<FormControl
++		v-else-if="field.name === 'doc_event' && page.state.boot.batch_events"
++		type="multiselect"
++		:variant="variant"
++		:label="field.label"
++		:description="__('Select Manual alone to run only from Desk, or combine it with lifecycle events.')"
++		:options="[{ label: __('Manual'), value: 'manual' }, ...field.options.map(value => ({ label: value, value }))]"
++		:model-value="triggerEvents"
++		:disabled="disabled"
++		@update:model-value="setTriggerEvents"
++	/>
++
+ 	<FormControl
+@@ -213,2 +225,14 @@ const props = defineProps({
+ const page = inject("flowPage");
++const triggerEvents = computed(() => [
++	...(props.doc.custom_flow_batch_allow_manual ? ['manual'] : []),
++	props.doc.doc_event,
++	...(props.doc.custom_flow_batch_extra_events || '').split(','),
++].filter(Boolean));
++function setTriggerEvents(values) {
++	if (props.disabled) return;
++	const events = (values || []).filter(value => value !== 'manual');
++	props.doc.doc_event = events.shift() || '';
++	props.doc.custom_flow_batch_extra_events = events.join(',');
++	props.doc.custom_flow_batch_allow_manual = Number((values || []).includes('manual'));
++}
+ 
+diff --git a/flow/frontend/src/settings/records.js b/flow/frontend/src/settings/records.js
+index 075f55f..bf1e628 100644
+--- a/flow/frontend/src/settings/records.js
++++ b/flow/frontend/src/settings/records.js
+@@ -17,2 +17,6 @@ const PAGE_LENGTH = 200;
+ export function useRecordList(spec, { query, filters = () => ({}) }) {
++	const page = inject("flowPage");
++	const listFields = [...spec.listFields];
++	if (spec.doctype === 'Flow Trigger' && page.state.boot.batch_events)
++		listFields.push('custom_flow_batch_allow_manual', 'custom_flow_batch_extra_events');
+ 	const debouncedQuery = useDebouncedValue(query, 300);
+@@ -39,3 +43,3 @@ export function useRecordList(spec, { query, filters = () => ({}) }) {
+ 				doctype: spec.doctype,
+-				fields: hasEnabled ? [...spec.listFields, "enabled"] : spec.listFields,
++				fields: hasEnabled ? [...listFields, "enabled"] : listFields,
+ 				filters: filters(),
+@@ -135,3 +139,7 @@ export function useRecord(props, emit) {
+ 				);
+-			else adopt(newDoc(props.spec));
++			else {
++				const blank = newDoc(props.spec);
++				if (blank.doctype === 'Flow Trigger' && page.state.boot.batch_events) blank.doc_event = '';
++				adopt(blank);
++			}
+ 		} catch (err) {
+diff --git a/flow/frontend/src/settings/specs.js b/flow/frontend/src/settings/specs.js
+index 4910efb..ae68f54 100644
+--- a/flow/frontend/src/settings/specs.js
++++ b/flow/frontend/src/settings/specs.js
+@@ -403,3 +403,3 @@ export const SPECS = {
+ 				? `${doc.agent} · ${doc.cron_expression}`
+-				: `${doc.agent} · ${doc.target_doctype} ${doc.doc_event}`,
++				: `${doc.agent} · ${doc.target_doctype} ${[doc.custom_flow_batch_allow_manual && __('Manual'), doc.doc_event, doc.custom_flow_batch_extra_events].filter(Boolean).join(', ')}`,
+ 		fields: [
+diff --git a/frappe/flow/api/api.py b/frappe/flow/api/api.py
+index a7dae3f..e4aae5b 100644
+--- a/frappe/flow/api/api.py
++++ b/frappe/flow/api/api.py
+@@ -87,2 +87,4 @@ def boot() -> dict[str, Any]:
+ 		"file_types": sorted(FILE_EXTENSIONS),
++		"batch_events": "frappe_flow_batch" in frappe.get_installed_apps()
++		and frappe.get_meta("Flow Trigger").has_field("custom_flow_batch_extra_events"),
+ 		"prefs": _user_prefs(),

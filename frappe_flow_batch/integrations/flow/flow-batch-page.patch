@@ -1,0 +1,78 @@
+diff --git a/flow/frontend/src/chat/FlowPage.vue b/flow/frontend/src/chat/FlowPage.vue
+index c713965..0f62fae 100644
+--- a/flow/frontend/src/chat/FlowPage.vue
++++ b/flow/frontend/src/chat/FlowPage.vue
+@@ -21,7 +21,8 @@
+ 			class="flex min-w-0 flex-1 overflow-clip bg-surface-base"
+ 			:class="inPanel ? '' : 'md:m-1 md:rounded-5 md:shadow-sm'"
+ 		>
+-			<RecordPage v-if="pageKind" :kind="pageKind" />
++			<BatchPage v-if="pageKind === 'batches'" />
++			<RecordPage v-else-if="pageKind" :kind="pageKind" />
+ 			<!-- hidden under a page, not taken away: the chat waits as it was, its box's draft and
+ 			     files too, and inert, so nothing in it answers keys meanwhile -->
+ 			<main
+@@ -42,9 +43,12 @@
+ 					:before-switch="leavePage"
+ 					@open-sidebar="store.setSidebarOpen(true)"
+ 				>
+-					<template v-if="inPanel" #end>
++					<template #end>
++						<Button v-if="!inPanel && page.state.boot.batch_history" variant="ghost" icon-left="lucide-layers" :label="__('Batches')" @click="router.push('/batches')" />
++						<template v-if="inPanel">
+ 						<Button variant="ghost" icon="lucide-external-link" :title="__('Open in new tab')" @click="openInTab" />
+ 						<Button variant="ghost" icon="lucide-x" :title="__('Close')" @click="closePanel" />
++						</template>
+ 					</template>
+ 				</ChatHeader>
+ 				<MessageList
+@@ -160,6 +164,7 @@ import { connectSocket } from "../api/socket.js";
+ import { createPage } from "../page.js";
+ import { askedSession, inPanel, panelHost } from "../panel.js";
+ import RecordPage from "../pages/RecordPage.vue";
++import BatchPage from "../pages/BatchPage.vue";
+ import { FORMS } from "../pages/pages.js";
+ import FlowSettings from "../settings/FlowSettings.vue";
+ import { SPECS } from "../settings/specs.js";
+@@ -378,6 +383,7 @@ const plusLists = computed(() =>
+ const forms = computed(() => FORMS.filter((item) => page.can(SPECS[item.key].doctype, "read")));
+ const pageKind = computed(() => {
+ 	const { kind } = route.params;
++	if (kind === 'batches' && page.state.boot.batch_history) return kind;
+ 	return forms.value.some((item) => item.key === kind) ? kind : null;
+ });
+ watch(
+@@ -423,6 +429,7 @@ watch(
+ 	() => {
+ 		if (!pageKind.value) return store.state.session?.title;
+ 		const { record } = route.params;
++		if (pageKind.value === 'batches') return record || __('My batches');
+ 		return record === "new" ? __("New {0}", [SPECS[pageKind.value].singular]) : record;
+ 	},
+ 	(title) => {
+diff --git a/flow/frontend/src/router.js b/flow/frontend/src/router.js
+index 6b5cd7a..5bf2f2f 100644
+--- a/flow/frontend/src/router.js
++++ b/flow/frontend/src/router.js
+@@ -7,6 +7,7 @@ const kinds = FORMS.map((page) => page.key).join("|");
+ export const routes = [
+ 	{ path: "/", name: "new", component: { render: () => null } },
+ 	{ path: "/s/:session", name: "session", component: { render: () => null } },
++	{ path: '/:kind(batches)/:record?', name: 'batches', component: { render: () => null } },
+ 	{ path: `/:kind(${kinds})/:record`, name: "records", component: { render: () => null } },
+ 	{ path: "/:rest(.*)", redirect: "/" },
+ ];
+diff --git a/frappe/flow/api/api.py b/frappe/flow/api/api.py
+index a7dae3f..93912bf 100644
+--- a/frappe/flow/api/api.py
++++ b/frappe/flow/api/api.py
+@@ -90,6 +90,9 @@ def boot() -> dict[str, Any]:
+ 		"user": frappe.db.get_value(
+ 			"User", frappe.session.user, ["name", "full_name", "email", "user_image"], as_dict=True
+ 		),
++		"batch_history": bool(frappe.utils.cint(frappe.conf.flow_batch_in_flow))
++		and "frappe_flow_batch" in frappe.get_installed_apps()
++		and frappe.has_permission("Flow Batch", "read"),
+ 		"permissions": {
+ 			doctype: [
+ 				ptype
