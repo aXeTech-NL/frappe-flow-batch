@@ -1,4 +1,5 @@
 /* global frappe, __, $ */
+import { batchLink, openHistory } from "./batch_links";
 import { selectionQueued } from "./row_status";
 
 (() => {
@@ -8,8 +9,7 @@ import { selectionQueued } from "./row_status";
     function addHistory(page, dt) {
         // Browsing my history is independent of permission to launch a trigger.
         if (dt !== "Flow Batch" && frappe.model.can_read("Flow Batch")) {
-            page.add_menu_item(__("View Flow batches"), () =>
-                frappe.set_route("List", "Flow Batch", { target_doctype: dt, owner: frappe.session.user }));
+            page.add_menu_item(__("View Flow batches"), () => openHistory(dt));
         }
     }
 
@@ -52,7 +52,7 @@ import { selectionQueued } from "./row_status";
                         message: __("Queued {0} document(s) for Flow.", [message.queued]),
                         primary_action: { label: __("View progress"), action() {
                             frappe.hide_msgprint();
-                            return frappe.set_route("Form", "Flow Batch", message.batch);
+                            window.location.assign(batchLink(message.batch, doctype));
                         } },
                     });
                 } finally {

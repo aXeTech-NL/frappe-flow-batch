@@ -1,4 +1,6 @@
 /* global frappe, __, $ */
+import { batchLink } from "./batch_links";
+
 const active = new Set(["Queued", "Starting", "Running", "Paused"]);
 const colors = { Queued: "gray", Starting: "blue", Running: "blue", Paused: "orange", Completed: "green",
     Denied: "red", Failed: "red", Skipped: "gray" };
@@ -25,7 +27,7 @@ function paint(list, data) {
         if (!item || badge) continue;
         const title = __("Your Flow batch {0}: {1}", [item.batch, __(item.status)]);
         $("<a>").addClass(`indicator-pill ${colors[item.status] || "gray"} mr-2`)
-            .attr({ href: frappe.utils.get_form_link("Flow Batch", item.batch), title,
+            .attr({ href: batchLink(item.batch, list.doctype), title,
                 "aria-label": title, "data-flow-batch-badge": item.batch, "data-target": name, "data-status": item.status })
             .append(frappe.utils.icon("bot", "sm"), $("<span>").addClass("flow-batch-status-text").text(__(item.status)))
             .on("click", e => e.stopPropagation()).prependTo(slot);

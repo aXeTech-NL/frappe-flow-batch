@@ -74,6 +74,10 @@ class TestSelection(IntegrationTestCase):
             first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
             second = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
         self.assertNotEqual(first, second)
+        overview = history.overview("ToDo")["batches"]
+        self.assertEqual([r.name for r in overview[:2]], [second, first])
+        self.assertEqual(overview[0].counts, {"Queued": 1})
+        self.assertNotIn(first, [r.name for r in history.overview("User")["batches"]])
 
         def badges():
             return history.row_statuses("ToDo", self.docs + ["not-selected"])

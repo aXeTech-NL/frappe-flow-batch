@@ -212,7 +212,37 @@ def progress(batch: str):
     if doc.owner != frappe.session.user:
         frappe.throw(_("This batch belongs to another user."), frappe.PermissionError)
     counts, rows = _projection({doc.name: doc.target_doctype}, detail=True)
-    return {"counts": counts[doc.name], "rows": rows}
+    return {
+        "counts": counts[doc.name],
+        "rows": rows,
+        "name": doc.name,
+        "target_doctype": doc.target_doctype,
+        "trigger_name": doc.trigger_name,
+        "started_at": doc.started_at,
+    }
+
+
+@frappe.whitelist()
+def overview(target_doctype: str = "", start: int = 0):
+    """The signed-in user's history; counts use the same permission-aware projection as detail."""
+    if start < 0:
+        frappe.throw(_("Invalid page."))
+    filters = {"owner": frappe.session.user}
+    if target_doctype:
+        filters["target_doctype"] = target_doctype
+    rows = frappe.get_list(
+        BATCH,
+        filters=filters,
+        fields=["name", "target_doctype", "trigger_name", "started_at"],
+        order_by="creation desc, name desc",
+        start=start,
+        limit=21,
+    )
+    page = rows[:20]
+    counts, _rows = _projection({r.name: r.target_doctype for r in page})
+    for r in page:
+        r.counts = counts[r.name]
+    return {"batches": page, "has_more": len(rows) > len(page)}
 
 
 @frappe.whitelist()
