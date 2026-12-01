@@ -6,6 +6,9 @@ app_email = ""
 app_license = "Apache-2.0"
 
 app_include_js = ["/assets/frappe_flow_batch/js/desk.js"]
+_item = "frappe_flow_batch.flow_batch.doctype.flow_batch_item.flow_batch_item"
+has_permission = {"Flow Batch Item": _item + ".has_permission"}
+permission_query_conditions = {"Flow Batch Item": _item + ".query_conditions"}
 after_install = "frappe_flow_batch.setup.install"
 after_migrate = "frappe_flow_batch.setup.install"
 before_uninstall = "frappe_flow_batch.setup.uninstall"

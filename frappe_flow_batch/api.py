@@ -5,6 +5,7 @@ import json
 import frappe
 from frappe import _
 
+from . import history
 from .setup import OPT_IN
 
 MAX_SELECTED = 25
@@ -50,6 +51,16 @@ def _choices(target_doctype=None):
 
 def boot_session(bootinfo):
     bootinfo.flow_batch_doctypes = sorted({r.target_doctype for r in _choices() if r.target_doctype})
+    bootinfo.flow_batch_history_doctypes = []
+    if _actor_allowed() and frappe.db.table_exists(history.BATCH):
+        bootinfo.flow_batch_history_doctypes = frappe.get_list(
+            history.BATCH,
+            filters={"owner": frappe.session.user},
+            pluck="target_doctype",
+            group_by="target_doctype",
+            order_by="target_doctype asc",
+            limit=0,
+        )
 
 
 @frappe.whitelist()
@@ -113,17 +124,20 @@ def enqueue_selection(trigger: str, target_doctype: str, names, expected_modifie
     # Reject the entire request before scheduling any document if one is inaccessible.
     for name in names:
         frappe.get_doc(target_doctype, name).check_permission("read")
-    for name in names:
+    batch, items = history.record_selection(target_doctype, trigger, names)
+    for item in items:
         frappe.enqueue(
-            "frappe_flow_batch.api.run_item",
+            "frappe_flow_batch.history.run_tracked_item",
             enqueue_after_commit=True,
+            job_id=history.job_id(item.name),
+            item_name=item.name,
             trigger=trigger,
             target_doctype=target_doctype,
-            target_name=name,
+            target_name=item.target_name,
             expected_modified=expected_modified,
             requested_by=frappe.session.user,
         )
-    return {"queued": len(names)}
+    return {"queued": len(names), "batch": batch}
 
 
 def run_item(*, trigger, target_doctype, target_name, expected_modified, requested_by):

@@ -3,6 +3,13 @@
     const label = __("Process with Flow");
     const eligible = (dt) => frappe.boot.flow_batch_doctypes?.includes(dt);
 
+    function addHistory(page, dt) {
+        if (eligible(dt) || frappe.boot.flow_batch_history_doctypes?.includes(dt)) {
+            page.add_menu_item(__("View Flow batches"), () =>
+                frappe.set_route("List", "Flow Batch", { target_doctype: dt, owner: frappe.session.user }));
+        }
+    }
+
     async function choose(doctype, names) {
         if (!names.length || names.length > 25) {
             frappe.msgprint(__("Select between 1 and 25 documents."));
@@ -37,7 +44,13 @@
                             expected_modified: trigger.modified}, freeze: true,
                     });
                     dialog.hide();
-                    frappe.show_alert({message: __("Queued {0} document(s) for Flow.", [message.queued]), indicator: "green"});
+                    frappe.msgprint({ title: __("Batch queued"), indicator: "green",
+                        message: __("Queued {0} document(s) for Flow.", [message.queued]),
+                        primary_action: { label: __("View progress"), action() {
+                            frappe.hide_msgprint();
+                            return frappe.set_route("Form", "Flow Batch", message.batch);
+                        } },
+                    });
                 } finally {
                     dialog.enable_primary_action();
                 }
@@ -52,6 +65,7 @@
     }
 
     $(document).on("form-refresh.flow_batch", (_event, frm) => {
+        addHistory(frm.page, frm.doctype);
         if (eligible(frm.doctype) && !frm.is_new()) {
             frm.page.add_action_item(label, () => {
                 if (frm.is_dirty()) return frappe.msgprint(__("Save the document before running Flow."));
@@ -65,7 +79,9 @@
         // Split and other ListView variants may use their own route (even a Form route).
         // Bind to the visible list page, never a cached list for a different page.
         if (list?.parent === frappe.container?.page && list?.page?.actions &&
-            typeof list.get_checked_items === "function" && eligible(list.doctype)) {
+            typeof list.get_checked_items === "function") {
+            addHistory(list.page, list.doctype);
+            if (!eligible(list.doctype)) return;
             // Unlike add_action_item, this does not force the menu open with no selection.
             list.page.add_actions_menu_item(label, () => choose(list.doctype, list.get_checked_items(true)));
         }
