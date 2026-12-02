@@ -2,6 +2,7 @@
 	<main class="flex min-w-0 flex-1 flex-col bg-surface-base">
 		<PageHeader :title="batch || __('My batches')" icon="lucide-layers">
 			<template #actions>
+				<a v-if="page.state.boot.batch_settings" href="/desk/flow-batch-settings" class="text-base underline">{{ __('Batch settings') }}</a>
 				<Button v-if="batch" variant="ghost" :label="__('My batches')" @click="router.push({ path: '/batches', query: route.query })" />
 				<Button variant="ghost" icon="lucide-refresh-cw" :title="__('Refresh')" :disabled="loading" @click="load()" />
 			</template>
@@ -49,13 +50,14 @@
 <script setup>
 // Built inside the Flow frontend (pages/) so the view shares its router, permissions,
 // API transport, translations and theme. No second application or iframe.
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { Button } from 'frappe-ui';
 import { __ } from '@flow/ui-core/translate.js';
 import PageHeader from './PageHeader.vue';
 import { call } from '../api/frappe.js';
 
+const page = inject('flowPage');
 const route = useRoute(), router = useRouter();
 const batch = computed(() => route.params.record || '');
 const filter = computed(() => typeof route.query.doctype === 'string' ? route.query.doctype : '');

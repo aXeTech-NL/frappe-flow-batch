@@ -1,0 +1,9 @@
+{
+ "doctype":"DocType", "name":"Flow Batch Settings", "module":"Flow Batch", "issingle":1,
+ "field_order":["max_selection","max_parallel_runs"],
+ "fields":[
+  {"fieldname":"max_selection","fieldtype":"Int","label":"Maximum documents per batch","default":"25","reqd":1},
+  {"fieldname":"max_parallel_runs","fieldtype":"Int","label":"Maximum concurrent batch runs","default":"2","reqd":1,"description":"Shared across this site's manual batches. Starting, running and paused runs occupy a slot. Does not limit ordinary Flow chats."}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"write":1}]
+}

@@ -10,17 +10,35 @@ BATCH = "Flow Batch"
 ITEM = "Flow Batch Item"
 
 
-def record_selection(target_doctype, trigger, names):
+def record_selection(target_doctype, trigger, names, revision):
     batch = frappe.get_doc(
-        doctype=BATCH, trigger_name=trigger, target_doctype=target_doctype, item_count=len(names)
+        doctype=BATCH,
+        trigger_name=trigger,
+        target_doctype=target_doctype,
+        item_count=len(names),
+        trigger_revision=revision,
     ).insert(ignore_permissions=True)
-    items = []
-    for index, name in enumerate(names, 1):
-        item = frappe.get_doc(
-            doctype=ITEM, batch=batch.name, position=index, target_name=name, delivery="Queued"
-        ).insert(ignore_permissions=True)
-        items.append(item)
-    return batch.name, items
+    now, owner = frappe.utils.now_datetime(), frappe.session.user
+    frappe.db.bulk_insert(
+        ITEM,
+        fields=[
+            "name",
+            "owner",
+            "modified_by",
+            "creation",
+            "modified",
+            "batch",
+            "position",
+            "target_name",
+            "delivery",
+            "slot_held",
+        ],
+        values=(
+            (frappe.generate_hash(length=20), owner, owner, now, now, batch.name, i, name, "Waiting", 0)
+            for i, name in enumerate(names, 1)
+        ),
+    )
+    return batch.name
 
 
 def job_id(item_name):
@@ -58,6 +76,8 @@ def run_tracked_item(*, item_name, **kwargs):
 def _status(row, runs):
     if row.run_name:
         return runs.get(row.run_name, "Unavailable")
+    if row.delivery == "Waiting":
+        return "Queued"  # durable backlog, deliberately not an RQ job per document
     if row.delivery != "Queued":
         return row.delivery
     # Detect abandoned jobs / queue delivery failures rather than showing Queued
@@ -144,7 +164,7 @@ def row_statuses(target_doctype: str, names):
         .select(ranked.star)
         .where(
             (ranked.recency == 1)
-            | (ranked.delivery == "Queued")
+            | ranked.delivery.isin(["Queued", "Waiting", "Starting"])
             | ranked.native_status.isin(["Running", "Paused"])
         )
         .orderby(ranked.recency)

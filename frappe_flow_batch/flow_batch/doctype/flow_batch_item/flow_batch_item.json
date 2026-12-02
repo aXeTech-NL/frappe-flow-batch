@@ -4,13 +4,14 @@
  "module":"Flow Batch",
  "autoname":"hash",
  "engine":"InnoDB",
- "field_order":["batch","position","target_name","delivery","run_name"],
+ "field_order":["batch","position","target_name","delivery","run_name","slot_held"],
  "fields":[
   {"fieldname":"batch","fieldtype":"Link","options":"Flow Batch","label":"Batch","reqd":1,"search_index":1},
   {"fieldname":"position","fieldtype":"Int","label":"Selection position","reqd":1},
   {"fieldname":"target_name","fieldtype":"Data","label":"Selected document","reqd":1,"search_index":1},
-  {"fieldname":"delivery","fieldtype":"Select","options":"Queued\nStarted\nSkipped\nFailed","default":"Queued","label":"Delivery","reqd":1},
-  {"fieldname":"run_name","fieldtype":"Data","label":"Flow Run ID"}
+  {"fieldname":"delivery","fieldtype":"Select","options":"Waiting\nQueued\nStarting\nStarted\nSkipped\nFailed\nUnknown","search_index":1,"default":"Waiting","label":"Delivery","reqd":1},
+  {"fieldname":"run_name","fieldtype":"Data","label":"Flow Run ID"},
+  {"fieldname":"slot_held","fieldtype":"Check","label":"Occupies a batch slot","default":"0","read_only":1,"search_index":1}
  ],
  "permissions":[{"role":"System Manager","if_owner":1,"read":1}]
 }
