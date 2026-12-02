@@ -19,6 +19,7 @@ def update_context(context):
     if js and css:
         context.island_js, context.island_css = js, css
         boot["batch_history"] = bool(frappe.has_permission("Flow Batch", "read"))
+        boot["batch_settings"] = bool(frappe.has_permission("Flow Batch Settings", "write"))
         boot["batch_events"] = bool(
             frappe.get_meta("Flow Trigger").has_field("custom_flow_batch_extra_events")
         )

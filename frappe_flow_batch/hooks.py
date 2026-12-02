@@ -13,6 +13,7 @@ app_include_css = ["flow_batch_desk.bundle.css"]
 _item = "frappe_flow_batch.flow_batch.doctype.flow_batch_item.flow_batch_item"
 has_permission = {"Flow Batch Item": _item + ".has_permission"}
 permission_query_conditions = {"Flow Batch Item": _item + ".query_conditions"}
+scheduler_events = {"cron": {"* * * * *": ["frappe_flow_batch.dispatch.dispatch"]}}
 after_install = "frappe_flow_batch.setup.install"
 after_migrate = "frappe_flow_batch.setup.install"
 before_uninstall = "frappe_flow_batch.setup.uninstall"

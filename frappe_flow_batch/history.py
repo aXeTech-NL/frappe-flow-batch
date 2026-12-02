@@ -10,54 +10,65 @@ BATCH = "Flow Batch"
 ITEM = "Flow Batch Item"
 
 
-def record_selection(target_doctype, trigger, names):
+def record_selection(target_doctype, trigger, names, revision):
     batch = frappe.get_doc(
-        doctype=BATCH, trigger_name=trigger, target_doctype=target_doctype, item_count=len(names)
+        doctype=BATCH,
+        trigger_name=trigger,
+        target_doctype=target_doctype,
+        item_count=len(names),
+        trigger_revision=revision,
     ).insert(ignore_permissions=True)
-    items = []
-    for index, name in enumerate(names, 1):
-        item = frappe.get_doc(
-            doctype=ITEM, batch=batch.name, position=index, target_name=name, delivery="Queued"
-        ).insert(ignore_permissions=True)
-        items.append(item)
-    return batch.name, items
+    now, owner = frappe.utils.now_datetime(), frappe.session.user
+    frappe.db.bulk_insert(
+        ITEM,
+        fields=[
+            "name",
+            "owner",
+            "modified_by",
+            "creation",
+            "modified",
+            "batch",
+            "position",
+            "target_name",
+            "delivery",
+            "slot_held",
+        ],
+        values=(
+            (frappe.generate_hash(length=20), owner, owner, now, now, batch.name, i, name, "Waiting", 0)
+            for i, name in enumerate(names, 1)
+        ),
+    )
+    return batch.name
 
 
 def job_id(item_name):
     return f"flow-batch-{item_name}"
 
 
-def run_tracked_item(*, item_name, **kwargs):
-    # The receipt and all items were committed before RQ could start. A retry of
-    # an already acknowledged item must never create a second Flow Run.
-    from frappe_flow_batch.api import run_item
-
+def run_tracked_item(*, item_name, requested_by, expected_modified, **kwargs):
+    """Consume already enqueued v0.1.0 jobs without letting them bypass admission."""
     row = frappe.get_doc(ITEM, item_name, for_update=True)
     if row.delivery != "Queued":
         return row.run_name
-    try:
-        run = run_item(**kwargs)
-    except (
-        frappe.QueryDeadlockError,
-        frappe.QueryTimeoutError,
-        frappe.db.InternalError,
-        frappe.RetryBackgroundJobError,
+    batch = frappe.get_doc(BATCH, row.batch, for_update=True)
+    if not (
+        batch.owner == requested_by == frappe.session.user
+        and batch.trigger_name == kwargs["trigger"]
+        and batch.target_doctype == kwargs["target_doctype"]
+        and row.target_name == kwargs["target_name"]
+        and (not batch.trigger_revision or batch.trigger_revision == expected_modified)
     ):
-        raise  # Frappe handles retry; the RQ status covers exhausted retries.
-    except Exception:
-        # Do not commit partial Flow work. Persist a safe failure marker, then let
-        # the worker log the traceback normally; never expose it in the receipt.
-        frappe.db.rollback()
-        frappe.db.set_value(ITEM, row.name, "delivery", "Failed")
-        frappe.db.commit()
-        raise
-    frappe.db.set_value(ITEM, row.name, {"delivery": "Started" if run else "Skipped", "run_name": run})
-    return run
+        frappe.throw(_("Invalid batch job."), frappe.PermissionError)
+    frappe.db.set_value(BATCH, batch.name, "trigger_revision", expected_modified, update_modified=False)
+    frappe.db.set_value(ITEM, row.name, "delivery", "Waiting")
+    # The scheduled dispatcher will pick up these old jobs, without one RQ job per item.
 
 
 def _status(row, runs):
     if row.run_name:
         return runs.get(row.run_name, "Unavailable")
+    if row.delivery == "Waiting":
+        return "Queued"  # durable backlog, deliberately not an RQ job per document
     if row.delivery != "Queued":
         return row.delivery
     # Detect abandoned jobs / queue delivery failures rather than showing Queued
@@ -144,7 +155,7 @@ def row_statuses(target_doctype: str, names):
         .select(ranked.star)
         .where(
             (ranked.recency == 1)
-            | (ranked.delivery == "Queued")
+            | ranked.delivery.isin(["Queued", "Waiting", "Starting"])
             | ranked.native_status.isin(["Running", "Paused"])
         )
         .orderby(ranked.recency)

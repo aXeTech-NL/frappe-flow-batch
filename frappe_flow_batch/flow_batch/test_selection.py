@@ -3,11 +3,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.flow.doctype.flow_agent.flow_agent import FlowAgent
-from frappe.flow.triggers import dispatch
+from frappe.flow.triggers import dispatch as dispatch_event
 from frappe.tests import IntegrationTestCase
 
-from frappe_flow_batch import api, history
+from frappe_flow_batch import api, dispatch, history
 from frappe_flow_batch.events import DOC_EVENTS, dispatch_extra
+from frappe_flow_batch.flow_batch.doctype.flow_batch_settings.flow_batch_settings import SETTINGS, limits
 from frappe_flow_batch.setup import EXTRA, OPT_IN
 
 
@@ -60,17 +61,17 @@ class TestSelection(IntegrationTestCase):
             self.assertEqual(receipt["queued"], 2)
             self.assertEqual(history.progress(receipt["batch"])["counts"], {"Queued": 2})
         with patch.object(FlowAgent, "run", return_value=frappe._dict(name="mock-run")) as run:
-            for call, name in zip(enqueue.call_args_list, self.docs, strict=True):
-                args = call.kwargs.copy()
-                self.assertTrue(args.pop("enqueue_after_commit"))
-                self.assertEqual(args.pop("job_id"), history.job_id(args["item_name"]))
-                self.assertEqual(history.run_tracked_item(**args), "mock-run")
+            enqueue.assert_called_once_with("frappe_flow_batch.dispatch.dispatch", enqueue_after_commit=True)
+            for name in self.docs:
+                item = dispatch.claim_one()
+                dispatch.start_claimed(item)
+                self.assertEqual(frappe.db.get_value(history.ITEM, item, "run_name"), "mock-run")
                 self.assertEqual(run.call_args.args[0], f"Review {name}")
                 self.assertEqual(run.call_args.kwargs["reference_name"], name)
                 self.assertEqual(run.call_args.kwargs["source"], "Trigger")
 
     def test_separate_receipts_and_native_run_progress(self):
-        with patch("frappe.enqueue") as jobs:
+        with patch("frappe.enqueue"):
             first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
             second = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
         self.assertNotEqual(first, second)
@@ -92,9 +93,7 @@ class TestSelection(IntegrationTestCase):
         # An older active batch outranks a newer, already skipped submission.
         frappe.db.set_value(history.ITEM, {"batch": second}, "delivery", "Skipped")
         self.assertEqual(badges()[self.docs[0]], {"batch": first, "status": "Queued"})
-        args = jobs.call_args_list[0].kwargs.copy()
-        for k in ("enqueue_after_commit", "job_id"):
-            args.pop(k)
+        item = dispatch.claim_one()
         session = frappe.get_doc(doctype="Flow Session", agent=self.trigger.agent).insert(
             ignore_permissions=True
         )
@@ -102,8 +101,8 @@ class TestSelection(IntegrationTestCase):
             doctype="Flow Run", session=session.name, source="Trigger", status="Running"
         ).insert(ignore_permissions=True)
         with patch.object(FlowAgent, "run", return_value=run) as start:
-            history.run_tracked_item(**args)
-            history.run_tracked_item(**args)
+            dispatch.start_claimed(item)
+            dispatch.start_claimed(item)
             start.assert_called_once()
         self.assertEqual(history.progress(first)["rows"][0]["run"], run.name)
         self.assertEqual(badges()[self.docs[0]], {"batch": first, "status": "Running"})
@@ -111,33 +110,64 @@ class TestSelection(IntegrationTestCase):
         self.assertEqual(
             history.summaries([first, second]), {first: {"Completed": 1, "Queued": 1}, second: {"Skipped": 1}}
         )
-        with patch("frappe_flow_batch.api.run_item", return_value=None):
-            args["item_name"] = jobs.call_args_list[1].kwargs["item_name"]
-            history.run_tracked_item(**args)
+        with patch("frappe.flow.triggers.fire", return_value=None):
+            dispatch.start_claimed(dispatch.claim_one())
         self.assertEqual(history.progress(first)["counts"], {"Completed": 1, "Skipped": 1})
         self.assertEqual(badges()[self.docs[0]], {"batch": second, "status": "Skipped"})
 
     def test_failed_start_survives_worker_rollback(self):
-        with patch("frappe.enqueue") as jobs:
+        with patch("frappe.enqueue"):
             batch = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
-        args = jobs.call_args.kwargs.copy()
-        for k in ("job_id", "enqueue_after_commit"):
-            args.pop(k)
+        item = dispatch.claim_one()
         # In production the receipt was committed in the HTTP request. Model a
         # separate worker transaction with a savepoint, without committing fixtures.
         frappe.db.savepoint("worker_start")
         rollback = frappe.db.rollback
         with (
             patch.object(frappe.db, "rollback", side_effect=lambda: rollback(save_point="worker_start")),
-            patch.object(frappe.db, "commit"),
-            patch("frappe_flow_batch.api.run_item", side_effect=ValueError("private agent error")),
-            self.assertRaises(ValueError),
+            patch("frappe.flow.triggers.fire", side_effect=ValueError("private agent error")),
         ):
-            history.run_tracked_item(**args)
+            dispatch.start_claimed(item)
         row = history.progress(batch)["rows"][0]
-        self.assertEqual(row["status"], "Failed")
+        self.assertEqual(row["status"], "Unknown")
+        self.assertEqual(frappe.db.get_value(history.ITEM, item, "slot_held"), 1)
+        dispatch.release_uncertain(item)
+        self.assertEqual(frappe.db.get_value(history.ITEM, item, "slot_held"), 0)
         self.assertIsNone(row["run"])
         self.assertNotIn("private agent error", str(row))
+
+    def test_limits_are_site_settings_and_shared_across_batches(self):
+        settings = frappe.get_doc(SETTINGS)
+        for invalid in (0, -1):
+            settings.max_parallel_runs = invalid
+            with self.assertRaises(frappe.ValidationError):
+                settings.validate()
+        settings.max_selection, settings.max_parallel_runs = 1000, 1
+        settings.save()
+        names = [str(n) for n in range(1000)]
+        self.assertEqual(api._selection(names), names)
+        with self.assertRaises(frappe.ValidationError):
+            api._selection(names + ["extra"])
+        with patch("frappe.enqueue"):
+            first = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
+            second = api.enqueue_selection(names=self.docs[1:], **self.args)["batch"]
+        item = dispatch.claim_one()
+        self.assertEqual(frappe.db.get_value(history.ITEM, item, "batch"), first)
+        self.assertIsNone(dispatch.claim_one())  # reserved before launch
+        session = frappe.get_doc(doctype="Flow Session", agent=self.trigger.agent).insert(
+            ignore_permissions=True
+        )
+        run = frappe.get_doc(
+            doctype="Flow Run", session=session.name, source="Trigger", status="Running"
+        ).insert(ignore_permissions=True)
+        with patch.object(FlowAgent, "run", return_value=run):
+            dispatch.start_claimed(item)
+        self.assertIsNone(dispatch.claim_one())  # worker finished; agent still running
+        frappe.db.set_value("Flow Run", run.name, "status", "Paused")
+        self.assertIsNone(dispatch.claim_one())
+        frappe.db.set_value("Flow Run", run.name, "status", "Completed")
+        self.assertEqual(frappe.db.get_value(history.ITEM, dispatch.claim_one(), "batch"), second)
+        self.assertEqual(limits().max_parallel_runs, 1)
 
     def test_reject_entire_invalid_selection(self):
         with patch("frappe.enqueue") as enqueue:
@@ -182,7 +212,7 @@ class TestSelection(IntegrationTestCase):
         target = frappe.get_doc("ToDo", self.docs[0])
         with patch("frappe.enqueue") as enqueue:
             for event in DOC_EVENTS:
-                dispatch(target, event)
+                dispatch_event(target, event)
                 dispatch_extra(target, event)
             enqueue.assert_not_called()
             self.assertEqual(api.enqueue_selection(names=[target.name], **self.args)["queued"], 1)
@@ -193,7 +223,7 @@ class TestSelection(IntegrationTestCase):
         target = frappe.get_doc("ToDo", self.docs[0])
         for event in DOC_EVENTS:
             with self.subTest(event=event), patch("frappe.enqueue") as enqueue:
-                dispatch(target, event)
+                dispatch_event(target, event)
                 dispatch_extra(target, event)
                 self.assertEqual(enqueue.call_count, int(event in ("on_update", "on_submit", "on_trash")))
                 if event == "on_trash":
@@ -239,6 +269,12 @@ class TestSelection(IntegrationTestCase):
             self.assertIsNone(history.progress(batch)["rows"][0]["target"])
             self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             frappe.set_user("Administrator")
+            item = dispatch.claim_one()
+            with patch.object(FlowAgent, "run") as run:
+                dispatch.start_claimed(item)
+                run.assert_not_called()  # revoked owner access, despite Administrator worker
+            self.assertEqual(frappe.db.get_value(history.ITEM, item, "delivery"), "Skipped")
+            self.assertEqual(frappe.session.user, "Administrator")
             self.assertEqual(history.summaries([batch]), {})
             self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             with self.assertRaises(frappe.PermissionError):
@@ -249,7 +285,8 @@ class TestSelection(IntegrationTestCase):
             enqueue.assert_called_once()
 
     def test_worker_rechecks_trigger_and_native_condition(self):
-        args = dict(**self.args, requested_by=frappe.session.user, target_name=self.docs[0])
+        with patch("frappe.enqueue"):
+            api.enqueue_selection(names=self.docs, **self.args)
         frappe.db.set_value(
             "Flow Trigger",
             self.trigger.name,
@@ -258,8 +295,14 @@ class TestSelection(IntegrationTestCase):
             update_modified=False,
         )
         with patch.object(FlowAgent, "run") as run:
-            self.assertIsNone(api.run_item(**args))
+            item = dispatch.claim_one()
+            dispatch.start_claimed(item)
+            self.assertEqual(frappe.db.get_value(history.ITEM, item, "delivery"), "Skipped")
             run.assert_not_called()
         frappe.db.set_value("Flow Trigger", self.trigger.name, OPT_IN, 0)
-        with self.assertRaises(frappe.PermissionError):
-            api.run_item(**args)
+        item = dispatch.claim_one()
+        frappe.db.savepoint("before_rejected")
+        rollback = frappe.db.rollback
+        with patch.object(frappe.db, "rollback", side_effect=lambda: rollback(save_point="before_rejected")):
+            dispatch.start_claimed(item)
+        self.assertEqual(frappe.db.get_value(history.ITEM, item, ["delivery", "slot_held"]), ("Failed", 0))

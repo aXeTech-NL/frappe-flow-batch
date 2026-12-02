@@ -6,10 +6,9 @@ import frappe
 from frappe import _
 
 from . import history
+from .flow_batch.doctype.flow_batch_settings.flow_batch_settings import limits
 from .flow_ui import island_assets
 from .setup import OPT_IN
-
-MAX_SELECTED = 25
 
 
 def _actor_allowed():
@@ -66,6 +65,13 @@ def boot_session(bootinfo):
 
 
 @frappe.whitelist()
+def selection_limits():
+    if not _actor_allowed():
+        frappe.throw(_("Not permitted to run Flow triggers."), frappe.PermissionError)
+    return limits()
+
+
+@frappe.whitelist()
 def choices(target_doctype: str):
     result = []
     for r in _choices(target_doctype):
@@ -110,8 +116,9 @@ def _selection(names):
             names = json.loads(names)
         except json.JSONDecodeError:
             frappe.throw(_("Invalid document selection."))
-    if not isinstance(names, list) or not 1 <= len(names) <= MAX_SELECTED:
-        frappe.throw(_("Select between 1 and {0} documents.").format(MAX_SELECTED))
+    maximum = limits().max_selection
+    if not isinstance(names, list) or not 1 <= len(names) <= maximum:
+        frappe.throw(_("Select between 1 and {0} documents.").format(maximum))
     if any(not isinstance(n, str) or not n.strip() for n in names):
         frappe.throw(_("Invalid document selection."))
     return list(dict.fromkeys(names))
@@ -126,29 +133,6 @@ def enqueue_selection(trigger: str, target_doctype: str, names, expected_modifie
     # Reject the entire request before scheduling any document if one is inaccessible.
     for name in names:
         frappe.get_doc(target_doctype, name).check_permission("read")
-    batch, items = history.record_selection(target_doctype, trigger, names)
-    for item in items:
-        frappe.enqueue(
-            "frappe_flow_batch.history.run_tracked_item",
-            enqueue_after_commit=True,
-            job_id=history.job_id(item.name),
-            item_name=item.name,
-            trigger=trigger,
-            target_doctype=target_doctype,
-            target_name=item.target_name,
-            expected_modified=expected_modified,
-            requested_by=frappe.session.user,
-        )
+    batch = history.record_selection(target_doctype, trigger, names, expected_modified)
+    frappe.enqueue("frappe_flow_batch.dispatch.dispatch", enqueue_after_commit=True)
     return {"queued": len(names), "batch": batch}
-
-
-def run_item(*, trigger, target_doctype, target_name, expected_modified, requested_by):
-    # Frappe's job runner restores the submitting user. Never accept a client-supplied run_as.
-    if frappe.session.user != requested_by:
-        frappe.throw(_("Unexpected job user."), frappe.PermissionError)
-    _check_trigger(trigger, target_doctype, expected_modified, lock=True)
-    # fire() rechecks the target read permission, applies field-level permissions,
-    # evaluates the condition and sets the Flow Run reference to this exact record.
-    from frappe.flow.triggers import fire
-
-    return fire(trigger=trigger, target_doctype=target_doctype, target_name=target_name)

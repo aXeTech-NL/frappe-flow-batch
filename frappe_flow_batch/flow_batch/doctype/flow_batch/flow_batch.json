@@ -6,12 +6,13 @@
  "engine": "InnoDB",
  "sort_field": "creation",
  "sort_order": "DESC",
- "field_order": ["trigger_name", "target_doctype", "started_at", "item_count", "progress_details"],
+ "field_order": ["trigger_name", "target_doctype", "started_at", "item_count", "trigger_revision", "progress_details"],
  "fields": [
   {"fieldname":"trigger_name","fieldtype":"Data","label":"Trigger","reqd":1,"read_only":1,"in_list_view":1},
   {"fieldname":"target_doctype","fieldtype":"Link","options":"DocType","label":"Target DocType","reqd":1,"read_only":1,"in_standard_filter":1},
   {"fieldname":"started_at","fieldtype":"Datetime","label":"Started at","default":"Now","read_only":1,"in_list_view":1},
   {"fieldname":"item_count","fieldtype":"Int","label":"Documents","reqd":1,"read_only":1,"in_list_view":1},
+  {"fieldname":"trigger_revision","fieldtype":"Data","label":"Submitted trigger revision","hidden":1,"read_only":1},
   {"fieldname":"progress_details","fieldtype":"HTML","label":"Progress"}
  ],
  "permissions": [

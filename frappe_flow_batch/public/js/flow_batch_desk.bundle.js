@@ -14,8 +14,9 @@ import { selectionQueued } from "./row_status";
     }
 
     async function choose(doctype, names) {
-        if (!names.length || names.length > 25) {
-            frappe.msgprint(__("Select between 1 and 25 documents."));
+        const { message: limits } = await frappe.call("frappe_flow_batch.api.selection_limits");
+        if (!names.length || names.length > limits.max_selection) {
+            frappe.msgprint(__("Select between 1 and {0} documents.", [limits.max_selection]));
             return;
         }
         const { message: triggers } = await frappe.call("frappe_flow_batch.api.choices", {
@@ -34,7 +35,7 @@ import { selectionQueued } from "./row_status";
                     onchange() { showSkills(this.get_value()); } },
                 { fieldname: "skills", fieldtype: "HTML" },
                 { fieldname: "actor", fieldtype: "Data", label: __("Run as"), read_only: 1,
-                    default: frappe.session.user, description: __("Tools run with this user’s permissions and automatic approval. Flow skips documents that do not meet the trigger condition.") },
+                    default: frappe.session.user, description: __("Tools run with this user’s permissions and automatic approval. Flow skips documents that do not meet the trigger condition. Up to {0} batch runs can run concurrently on this site.", [limits.max_parallel_runs]) },
             ],
             primary_action_label: __("Queue runs"),
             async primary_action(values) {

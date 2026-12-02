@@ -6,14 +6,21 @@ Run Frappe Flow agents on documents selected from Desk forms and lists.
 Requires Frappe v16 with native Flow (v16.60.2 or newer), a configured Flow agent, and a running default worker. No separate service or domain app is required.
 
 ```sh
-# Until PR #2 is merged, select its branch explicitly.
-bench get-app --branch feat/run-selected-trigger https://github.com/aXeTech-NL/frappe-flow-batch
+bench get-app https://github.com/aXeTech-NL/frappe-flow-batch
 bench --site YOUR_TEST_SITE install-app frappe_flow_batch
 ```
 
 1. In Desk, open a trusted, enabled **Flow Trigger** and choose **DocType Event** plus the target DocType. Under **Doc events**, select **Manual** alone for a trigger that never starts from document events. Add lifecycle events only if it should also run automatically. Save and reload Desk. Existing single-event triggers and scheduled triggers keep their behavior. A manual invocation uses the live document; an automatic `on_trash` invocation uses Flow’s deletion snapshot. The full-page `/flow` settings editor offers the same event choices.
-2. Open a saved form or check up to 25 rows in its List. Choose **Actions → Process with Flow**. The count is the explicit selection, never all filter results.
+2. Open a saved form or check rows in its List (25 by default). Choose **Actions → Process with Flow**. The count is the explicit selection, never all filter results.
 3. Review the trigger, agent, available skills and executing identity, then choose **Queue runs**. This queues one attempt per distinct name. Workers use the saved document at execution time, not a snapshot. A false condition, or a record deleted or no longer readable, skips the run. Open **View progress** for the receipt. Each submission creates its own **Flow Batch**, even when the selection is identical. In the source form or list, **… → View Flow batches** opens your history for that DocType without requiring a selection. The list shows the latest batch first. Open one to see each item's queue, skip, failure or native Flow Run status and a link to the run if you can read it. The detail refreshes while work is active. `Unknown` means delivery can no longer be verified, not that processing succeeded. Only submissions made after installing batch history have receipts.
+
+### Batch limits
+
+A System Manager can open **Flow → Batches → Batch settings** (Desk: **Flow Batch Settings**). Set **Maximum documents per batch** (default 25) and **Maximum concurrent batch runs** (default 2). Both are positive whole numbers, per site. For example, use 1000 documents and 2 concurrent runs for a local model, or raise concurrency for a cloud provider. Saving applies to new admissions without changing code, rebuilding, or restarting. Lowering a limit does not cancel runs already admitted.
+
+Each selection creates a durable backlog, not one Redis job per selected document. A default worker starts eligible documents as the original requester. A site-wide database lock serializes slot reservations across users, triggers and workers. A reservation is held while starting and until the native run completes, fails or is denied (paused runs retain their slot). The enabled Frappe scheduler checks for free slots every minute; no browser needs to be open. Chats, lifecycle triggers, other sites and agent sub-agents are not governed by this site's batch setting.
+
+**Recovery:** an ambiguous daemon start or a killed worker with a reserved slot is intentionally not replayed. Before releasing an unlinked `Starting`/`Unknown` item, stop the dispatcher workers and confirm that the daemon has no live run for it. Only then run `bench --site YOUR_SITE execute frappe_flow_batch.dispatch.release_uncertain --kwargs '{"item_name":"ITEM_ID"}'` and restart workers. The item becomes Failed; the next dispatch can use the slot. On upgrade, stop old workers and run the normal `bench migrate` to install settings, adopt active runs and schedule refill.
 
 ### Batches in Flow, by default
 
