@@ -45,32 +45,23 @@ def job_id(item_name):
     return f"flow-batch-{item_name}"
 
 
-def run_tracked_item(*, item_name, **kwargs):
-    # The receipt and all items were committed before RQ could start. A retry of
-    # an already acknowledged item must never create a second Flow Run.
-    from frappe_flow_batch.api import run_item
-
+def run_tracked_item(*, item_name, requested_by, expected_modified, **kwargs):
+    """Consume already enqueued v0.1.0 jobs without letting them bypass admission."""
     row = frappe.get_doc(ITEM, item_name, for_update=True)
     if row.delivery != "Queued":
         return row.run_name
-    try:
-        run = run_item(**kwargs)
-    except (
-        frappe.QueryDeadlockError,
-        frappe.QueryTimeoutError,
-        frappe.db.InternalError,
-        frappe.RetryBackgroundJobError,
+    batch = frappe.get_doc(BATCH, row.batch, for_update=True)
+    if not (
+        batch.owner == requested_by == frappe.session.user
+        and batch.trigger_name == kwargs["trigger"]
+        and batch.target_doctype == kwargs["target_doctype"]
+        and row.target_name == kwargs["target_name"]
+        and (not batch.trigger_revision or batch.trigger_revision == expected_modified)
     ):
-        raise  # Frappe handles retry; the RQ status covers exhausted retries.
-    except Exception:
-        # Do not commit partial Flow work. Persist a safe failure marker, then let
-        # the worker log the traceback normally; never expose it in the receipt.
-        frappe.db.rollback()
-        frappe.db.set_value(ITEM, row.name, "delivery", "Failed")
-        frappe.db.commit()
-        raise
-    frappe.db.set_value(ITEM, row.name, {"delivery": "Started" if run else "Skipped", "run_name": run})
-    return run
+        frappe.throw(_("Invalid batch job."), frappe.PermissionError)
+    frappe.db.set_value(BATCH, batch.name, "trigger_revision", expected_modified, update_modified=False)
+    frappe.db.set_value(ITEM, row.name, "delivery", "Waiting")
+    # The scheduled dispatcher will pick up these old jobs, without one RQ job per item.
 
 
 def _status(row, runs):

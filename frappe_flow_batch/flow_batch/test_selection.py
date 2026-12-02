@@ -269,6 +269,12 @@ class TestSelection(IntegrationTestCase):
             self.assertIsNone(history.progress(batch)["rows"][0]["target"])
             self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             frappe.set_user("Administrator")
+            item = dispatch.claim_one()
+            with patch.object(FlowAgent, "run") as run:
+                dispatch.start_claimed(item)
+                run.assert_not_called()  # revoked owner access, despite Administrator worker
+            self.assertEqual(frappe.db.get_value(history.ITEM, item, "delivery"), "Skipped")
+            self.assertEqual(frappe.session.user, "Administrator")
             self.assertEqual(history.summaries([batch]), {})
             self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             with self.assertRaises(frappe.PermissionError):
@@ -279,7 +285,8 @@ class TestSelection(IntegrationTestCase):
             enqueue.assert_called_once()
 
     def test_worker_rechecks_trigger_and_native_condition(self):
-        args = dict(**self.args, requested_by=frappe.session.user, target_name=self.docs[0])
+        with patch("frappe.enqueue"):
+            api.enqueue_selection(names=self.docs, **self.args)
         frappe.db.set_value(
             "Flow Trigger",
             self.trigger.name,
@@ -288,8 +295,14 @@ class TestSelection(IntegrationTestCase):
             update_modified=False,
         )
         with patch.object(FlowAgent, "run") as run:
-            self.assertIsNone(api.run_item(**args))
+            item = dispatch.claim_one()
+            dispatch.start_claimed(item)
+            self.assertEqual(frappe.db.get_value(history.ITEM, item, "delivery"), "Skipped")
             run.assert_not_called()
         frappe.db.set_value("Flow Trigger", self.trigger.name, OPT_IN, 0)
-        with self.assertRaises(frappe.PermissionError):
-            api.run_item(**args)
+        item = dispatch.claim_one()
+        frappe.db.savepoint("before_rejected")
+        rollback = frappe.db.rollback
+        with patch.object(frappe.db, "rollback", side_effect=lambda: rollback(save_point="before_rejected")):
+            dispatch.start_claimed(item)
+        self.assertEqual(frappe.db.get_value(history.ITEM, item, ["delivery", "slot_held"]), ("Failed", 0))

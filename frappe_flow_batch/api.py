@@ -136,15 +136,3 @@ def enqueue_selection(trigger: str, target_doctype: str, names, expected_modifie
     batch = history.record_selection(target_doctype, trigger, names, expected_modified)
     frappe.enqueue("frappe_flow_batch.dispatch.dispatch", enqueue_after_commit=True)
     return {"queued": len(names), "batch": batch}
-
-
-def run_item(*, trigger, target_doctype, target_name, expected_modified, requested_by):
-    # Frappe's job runner restores the submitting user. Never accept a client-supplied run_as.
-    if frappe.session.user != requested_by:
-        frappe.throw(_("Unexpected job user."), frappe.PermissionError)
-    _check_trigger(trigger, target_doctype, expected_modified, lock=True)
-    # fire() rechecks the target read permission, applies field-level permissions,
-    # evaluates the condition and sets the Flow Run reference to this exact record.
-    from frappe.flow.triggers import fire
-
-    return fire(trigger=trigger, target_doctype=target_doctype, target_name=target_name)
