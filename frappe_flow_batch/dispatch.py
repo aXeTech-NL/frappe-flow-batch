@@ -1,6 +1,6 @@
 """Site-wide admission control for manual batch runs. No worker waits for an agent."""
 
-from time import monotonic
+from time import monotonic, sleep
 
 import frappe
 
@@ -103,13 +103,26 @@ def start_claimed(name):
         frappe.set_user(prior)
 
 
+def reserve():
+    """Retry only admission, never an external start. Each retry gets a fresh DB snapshot."""
+    for attempt in range(5):
+        try:
+            name = claim_one()
+            frappe.db.commit()
+            return name
+        except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+            frappe.db.rollback()
+            if attempt == 4:
+                raise
+            sleep(0.05 * (attempt + 1))
+
+
 def dispatch():
     # Submission kicks this immediately; the site scheduler refills freed capacity, even
     # with all browsers closed. Keep each default-queue job short and each claim durable.
     until = monotonic() + 45
     while monotonic() < until:
-        name = claim_one()
-        frappe.db.commit()
+        name = reserve()
         if not name:
             return
         start_claimed(name)
