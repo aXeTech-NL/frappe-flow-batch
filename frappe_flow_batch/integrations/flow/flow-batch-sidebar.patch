@@ -1,0 +1,58 @@
+diff --git a/flow/frontend/src/api/client.js b/flow/frontend/src/api/client.js
+index 1e3817e..68245e2 100644
+--- a/flow/frontend/src/api/client.js
++++ b/flow/frontend/src/api/client.js
+@@ -108,6 +108,7 @@ export class FrappeClient {
+ 		this.configs.set(data.name, config);
+ 		return {
+ 			session_id: data.name,
++			source: data.source,
+ 			title: data.title,
+ 			agent: data.agent,
+ 			model: data.model,
+diff --git a/flow/frontend/src/chat/FlowPage.vue b/flow/frontend/src/chat/FlowPage.vue
+index fcf29b5..faf0a05 100644
+--- a/flow/frontend/src/chat/FlowPage.vue
++++ b/flow/frontend/src/chat/FlowPage.vue
+@@ -16,7 +16,11 @@
+ 			:logout="logout"
+ 			:user="page.state.boot.user"
+ 			@close="store.setSidebarOpen(false)"
+-		/>
++		>
++			<template v-if="!inPanel && page.state.boot.batch_history" #nav>
++				<BatchSidebar @navigate="layout.phone && store.setSidebarOpen(false)" />
++			</template>
++		</SessionSidebar>
+ 		<div
+ 			class="flex min-w-0 flex-1 overflow-clip bg-surface-base"
+ 			:class="inPanel ? '' : 'md:m-1 md:rounded-5 md:shadow-sm'"
+@@ -44,7 +48,7 @@
+ 					@open-sidebar="store.setSidebarOpen(true)"
+ 				>
+ 					<template #end>
+-						<Button v-if="!inPanel && page.state.boot.batch_history" variant="ghost" icon-left="lucide-layers" :label="__('Batches')" @click="router.push('/batches')" />
++						<Button v-if="noSidebar && !inPanel && page.state.boot.batch_history" variant="ghost" icon-left="lucide-layers" :label="__('Batches')" @click="router.push('/batches')" />
+ 						<template v-if="inPanel">
+ 						<Button variant="ghost" icon="lucide-external-link" :title="__('Open in new tab')" @click="openInTab" />
+ 						<Button variant="ghost" icon="lucide-x" :title="__('Close')" @click="closePanel" />
+@@ -94,7 +98,10 @@
+ 					new-chat-mode-right
+ 				>
+ 					<template #below="{ starting }">
+-						<p v-if="starting && !inPanel" class="mt-2 px-3 text-center text-sm text-ink-gray-5">
++						<p v-if="store.state.session?.source === 'Trigger' && !starting" class="mt-2 px-3 pb-2 text-center text-sm text-ink-gray-6">
++							{{ __('In this trigger chat, tool calls are automatically approved.') }}
++						</p>
++						<p v-else-if="starting && !inPanel" class="mt-2 px-3 text-center text-sm text-ink-gray-5">
+ 							{{ __("Flow is in beta and can make mistakes") }}
+ 						</p>
+ 					</template>
+@@ -165,6 +172,7 @@ import { createPage } from "../page.js";
+ import { askedSession, inPanel, panelHost } from "../panel.js";
+ import RecordPage from "../pages/RecordPage.vue";
+ import BatchPage from "../pages/BatchPage.vue";
++import BatchSidebar from "../pages/BatchSidebar.vue";
+ import { FORMS } from "../pages/pages.js";
+ import FlowSettings from "../settings/FlowSettings.vue";
+ import { SPECS } from "../settings/specs.js";

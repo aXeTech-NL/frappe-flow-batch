@@ -77,7 +77,23 @@ const { chromium } = require("playwright");
 		await page.getByRole('button', { name: 'My batches' }).click();
 		await page.getByText(`Target DocType: ${dt}`, { exact: true }).waitFor();
 		await page.goto(`${base}/flow`);
-		await page.getByRole('button', { name: 'Batches', exact: true }).click();
+		await page.route('**/api/method/frappe_flow_batch.history.sidebar_index*', r => r.fulfill({ json: { message: {
+			batches: [{ name: 'FB-UI-TEST', target_doctype: dt, trigger_name: 'UI preview', started_at: '2026-01-01 08:00:00', item_count: 1 }], has_more: false,
+		} } }));
+		await page.route('**/api/method/frappe_flow_batch.history.progress*', r => r.fulfill({ json: { message: {
+			counts: { Completed: 1 }, rows: [{ position: 1, target: targets[0], label: 'Review document', run: 'test-run', session: 'test-session', status: 'Completed' }],
+		} } }));
+		const nav = page.getByRole('navigation', { name: 'Batch history' });
+		const batches = nav.getByRole('button', { name: 'Batches', exact: true });
+		const sidebar = page.locator('aside').filter({ has: page.locator('nav[aria-label="Batch history"]') });
+		await sidebar.waitFor({ state: 'attached' });
+		if ((await sidebar.getAttribute('inert')) !== null) await page.getByRole('button', { name: 'Show sidebar' }).click();
+		await batches.click();
+		await nav.getByText(dt, { exact: true }).click();
+		await nav.getByText('UI preview', { exact: true }).click();
+		await nav.getByRole('button', { name: '2026-01-01 08:00 · 1' }).click();
+		assert.equal(await nav.getByRole('link', { name: 'Review document' }).getAttribute('href'), '/flow/s/test-session');
+		await nav.getByRole('link', { name: 'View all batches' }).click();
 		assert.ok(await page.evaluate(() => performance.getEntriesByType('resource').some(e =>
 			new URL(e.name).pathname.startsWith('/assets/frappe_flow_batch/dist/flow/frappe_flow_batch.chat.island.'))),
 			'Full-page Flow should load the app build, not a patched framework asset');
