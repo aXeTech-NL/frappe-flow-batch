@@ -18,12 +18,16 @@
 				<h2 class="text-lg font-semibold">{{ data.trigger_name }}</h2>
 				<p class="mb-2 text-ink-gray-6">{{ data.target_doctype }} · {{ data.started_at }}</p>
 				<p class="mb-4" role="status">{{ summary(data.counts) }}</p>
+				<p v-if="data.rows.some(item => item.session)" class="mb-3 text-ink-gray-6">{{ __('Select a run to open its chat. In trigger chats, tool calls are automatically approved.') }}</p>
 				<table class="w-full text-left text-base">
 					<thead><tr><th>{{ __('Document') }}</th><th>{{ __('Status') }}</th><th>{{ __('Flow Run') }}</th></tr></thead>
 					<tbody><tr v-for="item in data.rows" :key="item.position" class="border-t border-outline-gray-1">
-						<td class="py-2 pr-3"><a v-if="item.target" :href="deskLink(data.target_doctype, item.target)" class="underline">{{ item.target }}</a><span v-else>{{ __('No longer accessible') }}</span></td>
+						<td class="py-2 pr-3"><a v-if="item.target" :href="deskLink(data.target_doctype, item.target)" class="underline" :title="item.target">{{ item.label || item.target }}</a><span v-else>{{ __('No longer accessible') }}</span></td>
 						<td class="pr-3">{{ __(item.status) }}</td>
-						<td><a v-if="item.run" :href="deskLink('Flow Run', item.run)" class="underline">{{ item.run }}</a><span v-else>—</span></td>
+						<td>
+							<RouterLink v-if="item.session" class="mr-2 underline" :to="{ name: 'session', params: { session: item.session } }" :title="__('Open chat')">{{ item.run }}</RouterLink>
+							<a v-if="item.run" :href="deskLink('Flow Run', item.run)" class="underline">{{ item.session ? __('Run log') : item.run }}</a><span v-else>—</span>
+						</td>
 					</tr></tbody>
 				</table>
 			</template>

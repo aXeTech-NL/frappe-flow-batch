@@ -31,7 +31,8 @@ def build_flow(built_apps):
             args = ["git", "apply", "--check", "--reverse", str(patch)]
             if subprocess.run(args, cwd=root, capture_output=True, check=False).returncode:
                 subprocess.run(["git", "apply", str(patch)], cwd=root, check=True)
-        shutil.copyfile(adapter / "BatchPage.vue", flow / "frontend/src/pages/BatchPage.vue")
+        for component in ("BatchPage.vue", "BatchSidebar.vue", "BatchSidebarRows.vue"):
+            shutil.copyfile(adapter / component, flow / "frontend/src/pages" / component)
         # Keep the upstream build plugins, including its CSS scan and shadow-root handling.
         # Only ownership and the manifest key differ; never write into frappe/dist/flow.
         build = (source / "build-islands.mjs").read_text()

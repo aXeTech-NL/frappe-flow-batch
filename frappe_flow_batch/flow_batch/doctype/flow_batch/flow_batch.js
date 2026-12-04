@@ -8,8 +8,8 @@ frappe.ui.form.on("Flow Batch", {
         frm.flowBatchPoll = ticket;
         const active = () => frm.flowBatchPoll === ticket && frm.doc.name === batch &&
             frappe.get_route()[0] === "Form" && frappe.get_route()[2] === batch;
-        function link(cell, dt, name) {
-            $("<a>").attr("href", frappe.utils.get_form_link(dt, name)).text(name).appendTo(cell);
+        function link(cell, dt, name, label = name) {
+            $("<a>").attr("href", frappe.utils.get_form_link(dt, name)).text(label).appendTo(cell);
         }
         async function refreshProgress() {
             if (!active()) return;
@@ -17,6 +17,9 @@ frappe.ui.form.on("Flow Batch", {
             if (!active()) return;
             root.empty();
             $("<p>").text(Object.entries(message.counts).map(([s,n]) => `${n} ${__(s)}`).join(" · ")).appendTo(root);
+            if (message.rows.some(item => item.session)) {
+                $("<p>").text(__("Select a run to open its chat. In trigger chats, tool calls are automatically approved.")).appendTo(root);
+            }
             const table = $("<table>").addClass("table table-bordered").appendTo(root);
             const header = $("<tr>").appendTo($("<thead>").appendTo(table));
             for (const label of [__("Document"), __("Status"), __("Flow Run")]) $("<th>").text(label).appendTo(header);
@@ -28,7 +31,12 @@ frappe.ui.form.on("Flow Batch", {
                 else doc.text(__("No longer accessible"));
                 $("<td>").text(__(item.status)).appendTo(row);
                 const run = $("<td>").appendTo(row);
-                if (item.run) link(run, "Flow Run", item.run);
+                if (item.session) {
+                    $("<a>").attr({ href: `/flow/s/${encodeURIComponent(item.session)}`, title: __("Open chat") })
+                        .text(item.run).appendTo(run);
+                    run.append(" · ");
+                }
+                if (item.run) link(run, "Flow Run", item.run, item.session ? __("Run log") : item.run);
                 else run.text("—");
             }
             if (["Queued", "Starting", "Running", "Paused"].some(s => message.counts[s])) {

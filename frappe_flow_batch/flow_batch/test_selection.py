@@ -75,6 +75,9 @@ class TestSelection(IntegrationTestCase):
             first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
             second = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
         self.assertNotEqual(first, second)
+        index = history.sidebar_index()["batches"]
+        self.assertEqual([(r.name, r.item_count) for r in index[:2]], [(second, 1), (first, 2)])
+        self.assertEqual(index[0].trigger_name, self.trigger.name)
         overview = history.overview("ToDo")["batches"]
         self.assertEqual([r.name for r in overview[:2]], [second, first])
         self.assertEqual(overview[0].counts, {"Queued": 1})
@@ -104,7 +107,20 @@ class TestSelection(IntegrationTestCase):
             dispatch.start_claimed(item)
             dispatch.start_claimed(item)
             start.assert_called_once()
-        self.assertEqual(history.progress(first)["rows"][0]["run"], run.name)
+        linked, waiting = history.progress(first)["rows"]
+        self.assertEqual((linked["run"], linked["session"]), (run.name, session.name))
+        self.assertIsNone(waiting["session"])
+        has_permission = frappe.has_permission
+        with patch.object(
+            frappe,
+            "has_permission",
+            side_effect=lambda dt, *args, **kwargs: (
+                False if dt == "Flow Session" else has_permission(dt, *args, **kwargs)
+            ),
+        ):
+            linked = history.progress(first)["rows"][0]
+            self.assertEqual(linked["run"], run.name)
+            self.assertIsNone(linked["session"])
         self.assertEqual(badges()[self.docs[0]], {"batch": first, "status": "Running"})
         frappe.db.set_value("Flow Run", run.name, "status", "Completed")
         self.assertEqual(
@@ -266,7 +282,10 @@ class TestSelection(IntegrationTestCase):
             batch = receipt["batch"]
             self.assertEqual(history.progress(batch)["rows"][0]["target"], self.docs[0])
             frappe.db.set_value("ToDo", self.docs[0], "allocated_to", None)
-            self.assertIsNone(history.progress(batch)["rows"][0]["target"])
+            hidden = history.progress(batch)["rows"][0]
+            self.assertIsNone(hidden["target"])
+            self.assertIsNone(hidden["label"])
+            self.assertIsNone(hidden["session"])
             self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             frappe.set_user("Administrator")
             item = dispatch.claim_one()
@@ -275,6 +294,7 @@ class TestSelection(IntegrationTestCase):
                 run.assert_not_called()  # revoked owner access, despite Administrator worker
             self.assertEqual(frappe.db.get_value(history.ITEM, item, "delivery"), "Skipped")
             self.assertEqual(frappe.session.user, "Administrator")
+            self.assertNotIn(batch, [b.name for b in history.sidebar_index()["batches"]])
             self.assertEqual(history.summaries([batch]), {})
             self.assertEqual(history.row_statuses("ToDo", self.docs), {})
             with self.assertRaises(frappe.PermissionError):

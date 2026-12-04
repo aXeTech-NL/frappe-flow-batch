@@ -66,7 +66,7 @@ def run_tracked_item(*, item_name, requested_by, expected_modified, **kwargs):
 
 def _status(row, runs):
     if row.run_name:
-        return runs.get(row.run_name, "Unavailable")
+        return runs[row.run_name].status if row.run_name in runs else "Unavailable"
     if row.delivery == "Waiting":
         return "Queued"  # durable backlog, deliberately not an RQ job per document
     if row.delivery != "Queued":
@@ -88,15 +88,15 @@ def _status(row, runs):
     return "Queued" if state in ("queued", "scheduled", "deferred") else "Unknown"
 
 
-def _readable_runs(rows):
+def _readable_runs(rows, *, with_session=False):
     refs = {row.run_name for row in rows if row.run_name}
     if not refs:
         return {}
-    return dict(
-        frappe.get_list(
-            "Flow Run", filters={"name": ["in", list(refs)]}, fields=["name", "status"], as_list=True, limit=0
-        )
-    )
+    fields = ["name", "status", "session"] if with_session else ["name", "status"]
+    return {
+        run.name: run
+        for run in frappe.get_list("Flow Run", filters={"name": ["in", list(refs)]}, fields=fields, limit=0)
+    }
 
 
 def _names(names):
@@ -196,7 +196,17 @@ def _projection(batches, *, detail=False):
         order_by="position asc",
         limit=0,
     )
-    runs = _readable_runs(rows)
+    runs = _readable_runs(rows, with_session=detail)
+    sessions = set()
+    if detail and runs and frappe.has_permission("Flow Session", "read"):
+        sessions.update(
+            frappe.get_list(
+                "Flow Session",
+                filters={"name": ["in", list({r.session for r in runs.values()})]},
+                pluck="name",
+                limit=0,
+            )
+        )
     for row in rows:
         status = _status(row, runs)
         counts[row.batch][status] += 1
@@ -205,15 +215,47 @@ def _projection(batches, *, detail=False):
             readable = frappe.db.exists(dt, row.target_name) and frappe.has_permission(
                 dt, "read", row.target_name
             )
+            run = runs.get(row.run_name) if readable else None
             details.append(
                 {
                     "position": row.position,
                     "target": row.target_name if readable else None,
                     "status": status,
-                    "run": row.run_name if readable and row.run_name in runs else None,
+                    "run": run.name if run else None,
+                    "session": run.session if run and run.session in sessions else None,
                 }
             )
     return counts, details
+
+
+def _document_labels(doctype, rows):
+    """Use visible display fields, not another app's tables or linked records."""
+    from frappe.model import get_permitted_fields
+
+    names = [row["target"] for row in rows if row["target"]]
+    if not names:
+        return {}
+    meta = frappe.get_meta(doctype)
+    if meta.issingle or meta.is_virtual:
+        return {}
+    permitted = set(get_permitted_fields(doctype))
+    fields = []
+    for key in (f"{frappe.scrub(doctype)}_code", "code", meta.title_field):
+        field = meta.get_field(key) if key else None
+        if (
+            field
+            and key in permitted
+            and key not in fields
+            and not field.is_virtual
+            and field.fieldtype in ("Data", "Link", "Small Text", "Text")
+        ):
+            fields.append(key)
+    if not fields:
+        return {}
+    labels = {}
+    for doc in frappe.get_list(doctype, filters={"name": ["in", names]}, fields=["name", *fields], limit=0):
+        labels[doc.name] = " · ".join(dict.fromkeys(str(doc.get(f))[:140] for f in fields if doc.get(f)))
+    return labels
 
 
 @frappe.whitelist()
@@ -223,6 +265,9 @@ def progress(batch: str):
     if doc.owner != frappe.session.user:
         frappe.throw(_("This batch belongs to another user."), frappe.PermissionError)
     counts, rows = _projection({doc.name: doc.target_doctype}, detail=True)
+    labels = _document_labels(doc.target_doctype, rows)
+    for row in rows:
+        row["label"] = labels.get(row["target"]) or row["target"]
     return {
         "counts": counts[doc.name],
         "rows": rows,
@@ -233,9 +278,7 @@ def progress(batch: str):
     }
 
 
-@frappe.whitelist()
-def overview(target_doctype: str = "", start: int = 0):
-    """The signed-in user's history; counts use the same permission-aware projection as detail."""
+def _batch_page(target_doctype, start):
     if start < 0:
         frappe.throw(_("Invalid page."))
     filters = {"owner": frappe.session.user}
@@ -244,16 +287,29 @@ def overview(target_doctype: str = "", start: int = 0):
     rows = frappe.get_list(
         BATCH,
         filters=filters,
-        fields=["name", "target_doctype", "trigger_name", "started_at"],
+        fields=["name", "target_doctype", "trigger_name", "started_at", "item_count"],
         order_by="creation desc, name desc",
         start=start,
         limit=21,
     )
-    page = rows[:20]
+    return rows[:20], len(rows) > 20
+
+
+@frappe.whitelist()
+def sidebar_index(start: int = 0):
+    """Lightweight personal history; don't scan batch items to render collapsed groups."""
+    page, more = _batch_page("", start)
+    return {"batches": page, "has_more": more}
+
+
+@frappe.whitelist()
+def overview(target_doctype: str = "", start: int = 0):
+    """The signed-in user's history; counts use the same permission-aware projection as detail."""
+    page, more = _batch_page(target_doctype, start)
     counts, _rows = _projection({r.name: r.target_doctype for r in page})
     for r in page:
         r.counts = counts[r.name]
-    return {"batches": page, "has_more": len(rows) > len(page)}
+    return {"batches": page, "has_more": more}
 
 
 @frappe.whitelist()
