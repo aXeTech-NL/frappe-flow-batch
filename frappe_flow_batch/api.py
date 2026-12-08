@@ -124,6 +124,44 @@ def _selection(names):
     return list(dict.fromkeys(names))
 
 
+@frappe.whitelist()
+def preview_retry(batch: str):
+    doc = history.owned_batch(batch)
+    counts, _rows = history._projection({doc.name: doc.target_doctype})
+    count = history.retry_count(counts[doc.name])
+    if doc.retry_batch or not count:
+        frappe.throw(_("There are no failed items available to retry."))
+    trigger = next((t for t in choices(doc.target_doctype) if t["name"] == doc.trigger_name), None)
+    if not trigger:
+        frappe.throw(_("This trigger is no longer available."), frappe.PermissionError)
+    return {
+        "count": count,
+        "trigger": trigger["name"],
+        "agent": trigger["agent"],
+        "revision": trigger["modified"],
+        "changed": trigger["modified"] != doc.trigger_revision,
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def retry_failed(batch: str, expected_modified: str):
+    # Serialize repeat confirmations from multiple tabs. The original items and
+    # run links are immutable; the new receipt and both links commit together.
+    doc = history.owned_batch(batch, lock=True)
+    if doc.retry_batch:
+        return {"batch": doc.retry_batch, "queued": 0}
+    counts, rows = history._projection({doc.name: doc.target_doctype}, detail=True)
+    if not history.retry_count(counts[doc.name]):
+        frappe.throw(_("There are no failed items available to retry."))
+    names = [row["target"] for row in rows if row["status"] == "Failed"]
+    if None in names:
+        frappe.throw(_("One or more failed documents are no longer accessible."), frappe.PermissionError)
+    receipt = enqueue_selection(doc.trigger_name, doc.target_doctype, names, expected_modified)
+    frappe.db.set_value(history.BATCH, doc.name, "retry_batch", receipt["batch"])
+    frappe.db.set_value(history.BATCH, receipt["batch"], "retry_of", doc.name)
+    return receipt
+
+
 @frappe.whitelist(methods=["POST"])
 def enqueue_selection(trigger: str, target_doctype: str, names, expected_modified: str):
     names = _selection(names)

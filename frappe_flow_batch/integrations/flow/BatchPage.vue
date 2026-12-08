@@ -3,6 +3,8 @@
 		<PageHeader :title="batch || __('My batches')" icon="lucide-layers">
 			<template #actions>
 				<a v-if="page.state.boot.batch_settings" href="/desk/flow-batch-settings" class="text-base underline">{{ __('Batch settings') }}</a>
+				<Button v-if="batch && data?.retry_count" :disabled="retrying" :label="__('Retry failed ({0})', [data.retry_count])" @click="confirmRetry" />
+				<Button v-if="batch && data?.counts?.Queued" theme="red" variant="subtle" :label="__('Cancel batch')" @click="confirmCancel" />
 				<Button v-if="batch" variant="ghost" :label="__('My batches')" @click="router.push({ path: '/batches', query: route.query })" />
 				<Button variant="ghost" icon="lucide-refresh-cw" :title="__('Refresh')" :disabled="loading" @click="load()" />
 			</template>
@@ -17,6 +19,8 @@
 			<template v-else-if="batch">
 				<h2 class="text-lg font-semibold">{{ data.trigger_name }}</h2>
 				<p class="mb-2 text-ink-gray-6">{{ data.target_doctype }} · {{ data.started_at }}</p>
+				<p v-if="data.retry_of" class="mb-2">{{ __('Retry of') }}: <RouterLink class="underline" :to="{ name: 'batches', params: { kind: 'batches', record: data.retry_of } }">{{ data.retry_of }}</RouterLink></p>
+				<p v-if="data.retry_batch" class="mb-2">{{ __('Retry batch') }}: <RouterLink class="underline" :to="{ name: 'batches', params: { kind: 'batches', record: data.retry_batch } }">{{ data.retry_batch }}</RouterLink></p>
 				<p class="mb-4" role="status">{{ summary(data.counts) }}</p>
 				<p v-if="data.rows.some(item => item.session)" class="mb-3 text-ink-gray-6">{{ __('Select a run to open its chat. In trigger chats, tool calls are automatically approved.') }}</p>
 				<table class="w-full text-left text-base">
@@ -56,7 +60,7 @@
 // API transport, translations and theme. No second application or iframe.
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { Button } from 'frappe-ui';
+import { Button, dialog, toast } from 'frappe-ui';
 import { __ } from '@flow/ui-core/translate.js';
 import PageHeader from './PageHeader.vue';
 import { call } from '../api/frappe.js';
@@ -68,6 +72,40 @@ const filter = computed(() => typeof route.query.doctype === 'string' ? route.qu
 const offset = computed(() => Math.max(0, parseInt(route.query.start, 10) || 0));
 const data = ref(null), error = ref(''), loading = ref(false);
 let ticket = 0, timer;
+const retrying = ref(false);
+async function confirmRetry() {
+	const id = batch.value;
+	retrying.value = true;
+	try {
+		const p = await call('frappe_flow_batch.api.preview_retry', { batch: id });
+		if (batch.value !== id) return;
+		dialog.confirm({
+			title: __('Retry {0} failed items?', [p.count]),
+			message: [p.changed ? __('The trigger changed since this batch was queued.') : '',
+				__('Start a new batch with {0}, agent {1}, revision {2}? Check for partial work before retrying.', [p.trigger, p.agent, p.revision])].filter(Boolean).join(' '),
+			confirmLabel: __('Retry failed'),
+			onConfirm: async () => {
+				if (batch.value !== id) return;
+				const r = await call('frappe_flow_batch.api.retry_failed', { batch: id, expected_modified: p.revision });
+				if (batch.value === id) await router.push({ name: 'batches', params: { kind: 'batches', record: r.batch } });
+			},
+		});
+	} catch (e) { toast.error(e.message); }
+	finally { retrying.value = false; }
+}
+function confirmCancel() {
+	const id = batch.value;
+	dialog.confirm({
+		title: __('Cancel batch {0}?', [id]),
+		message: __('Waiting items will not start. Items already starting or running will continue.'),
+		confirmLabel: __('Cancel batch'), cancelLabel: __('Keep batch'), theme: 'red',
+		onConfirm: async () => {
+			if (batch.value !== id) return;
+			await call('frappe_flow_batch.dispatch.cancel_batch', { batch: id });
+			if (batch.value === id) await load();
+		},
+	});
+}
 function paginate(by) {
 	return router.push({ path: '/batches', query: { ...route.query, start: offset.value + by } });
 }

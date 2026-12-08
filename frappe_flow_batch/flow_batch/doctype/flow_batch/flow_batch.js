@@ -16,6 +16,31 @@ frappe.ui.form.on("Flow Batch", {
             const { message } = await frappe.call("frappe_flow_batch.history.progress", { batch });
             if (!active()) return;
             root.empty();
+            frm.remove_custom_button(__("Retry failed"));
+            if (message.retry_count) {
+                frm.add_custom_button(__("Retry failed"), async () => {
+                    const { message: p } = await frappe.call("frappe_flow_batch.api.preview_retry", { batch });
+                    if (!active()) return;
+                    const details = __("Retry {0} failed items in a new batch with {1}, agent {2}, revision {3}? Check for partial work before retrying.",
+                        [p.count, p.trigger, p.agent, p.revision].map(v => frappe.utils.escape_html(String(v))));
+                    frappe.confirm([p.changed && __("The trigger changed since this batch was queued."), details].filter(Boolean).join(" "), async () => {
+                        if (!active()) return;
+                        const { message: r } = await frappe.call({ method: "frappe_flow_batch.api.retry_failed", args: { batch, expected_modified: p.revision }, freeze: true });
+                        if (active()) frappe.set_route("Form", "Flow Batch", r.batch);
+                    });
+                });
+            }
+            frm.remove_custom_button(__("Cancel batch"));
+            if (message.counts.Queued) {
+                frm.add_custom_button(__("Cancel batch"), () => frappe.confirm(
+                    __("Cancel this batch? Waiting items will not start. Items already starting or running will continue."),
+                    async () => {
+                        if (!active()) return;
+                        await frappe.call({ method: "frappe_flow_batch.dispatch.cancel_batch", args: { batch }, freeze: true });
+                        if (active()) frm.refresh();
+                    }
+                ));
+            }
             $("<p>").text(Object.entries(message.counts).map(([s,n]) => `${n} ${__(s)}`).join(" · ")).appendTo(root);
             if (message.rows.some(item => item.session)) {
                 $("<p>").text(__("Select a run to open its chat. In trigger chats, tool calls are automatically approved.")).appendTo(root);
