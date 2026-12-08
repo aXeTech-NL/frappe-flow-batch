@@ -258,12 +258,26 @@ def _document_labels(doctype, rows):
     return labels
 
 
-@frappe.whitelist()
-def progress(batch: str):
-    doc = frappe.get_doc(BATCH, batch)
+def owned_batch(batch: str, *, lock=False):
+    doc = frappe.get_doc(BATCH, batch, for_update=lock)
     doc.check_permission("read")
     if doc.owner != frappe.session.user:
         frappe.throw(_("This batch belongs to another user."), frappe.PermissionError)
+    return doc
+
+
+def retry_count(counts):
+    # Never infer a terminal outcome from an invisible run or an ambiguous start.
+    return (
+        counts.get("Failed", 0)
+        if counts.keys() <= {"Failed", "Completed", "Denied", "Skipped", "Cancelled"}
+        else 0
+    )
+
+
+@frappe.whitelist()
+def progress(batch: str):
+    doc = owned_batch(batch)
     counts, rows = _projection({doc.name: doc.target_doctype}, detail=True)
     labels = _document_labels(doc.target_doctype, rows)
     for row in rows:
@@ -271,6 +285,9 @@ def progress(batch: str):
     return {
         "counts": counts[doc.name],
         "rows": rows,
+        "retry_count": 0 if doc.retry_batch else retry_count(counts[doc.name]),
+        "retry_of": doc.retry_of,
+        "retry_batch": doc.retry_batch,
         "name": doc.name,
         "target_doctype": doc.target_doctype,
         "trigger_name": doc.trigger_name,

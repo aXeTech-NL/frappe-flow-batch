@@ -131,6 +131,106 @@ class TestSelection(IntegrationTestCase):
         self.assertEqual(history.progress(first)["counts"], {"Completed": 1, "Skipped": 1})
         self.assertEqual(badges()[self.docs[0]], {"batch": second, "status": "Skipped"})
 
+    def test_cancel_only_unreserved_work_in_own_batch(self):
+        with patch("frappe.enqueue"):
+            first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
+            other = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
+        claimed = dispatch.claim_one()
+        dispatch.cancel_batch(first)
+        dispatch.cancel_batch(first)  # two tabs or a repeated POST
+        self.assertEqual(history.progress(first)["counts"], {"Starting": 1, "Cancelled": 1})
+        self.assertEqual(frappe.db.get_value(history.ITEM, claimed, "slot_held"), 1)
+        self.assertEqual(history.summaries([other])[other], {"Queued": 1})
+        with patch("frappe.flow.triggers.fire", return_value=None):
+            dispatch.start_claimed(claimed)
+        self.assertEqual(frappe.db.get_value(history.ITEM, dispatch.claim_one(), "batch"), other)
+        self.assertIsNone(dispatch.claim_one())
+
+    def test_cancel_refuses_other_owner_and_stale_job_cannot_restore_cancelled_item(self):
+        with patch("frappe.enqueue"):
+            batch = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
+        name = frappe.db.get_value(history.ITEM, {"batch": batch})
+        frappe.db.set_value(history.ITEM, name, "delivery", "Queued")
+        frappe.db.set_value(history.BATCH, batch, "owner", "other@example.com")
+        with self.assertRaises(frappe.PermissionError):
+            dispatch.cancel_batch(batch)  # even Administrator is not the owner
+        self.assertEqual(frappe.db.get_value(history.ITEM, name, "delivery"), "Queued")
+        frappe.db.set_value(history.BATCH, batch, "owner", frappe.session.user)
+        dispatch.cancel_batch(batch)
+        history.run_tracked_item(item_name=name, requested_by=frappe.session.user, **self.args)
+        self.assertEqual(history.progress(batch)["counts"], {"Cancelled": 1})
+        self.assertIsNone(dispatch.claim_one())
+        self.assertEqual(
+            tuple(frappe.allowed_http_methods_for_whitelisted_func[dispatch.cancel_batch]), ("POST",)
+        )
+
+    def test_retry_uses_reviewed_revision_and_links_one_new_receipt(self):
+        with patch("frappe.enqueue") as enqueue:
+            first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
+            frappe.db.set_value(history.ITEM, {"batch": first, "position": 2}, "delivery", "Failed")
+            with self.assertRaises(frappe.ValidationError):
+                api.retry_failed(first, self.args["expected_modified"])  # still dispatching
+            session = frappe.get_doc(doctype="Flow Session", agent=self.trigger.agent).insert(
+                ignore_permissions=True
+            )
+            run = frappe.get_doc(
+                doctype="Flow Run", session=session.name, source="Trigger", status="Completed"
+            ).insert(ignore_permissions=True)
+            frappe.db.set_value(
+                history.ITEM, {"batch": first, "position": 1}, {"delivery": "Started", "run_name": run.name}
+            )
+            self.trigger.prompt_template = "Updated review {{ doc.name }}"
+            self.trigger.save()
+            preview = api.preview_retry(first)
+            self.assertTrue(preview["changed"])
+            self.assertEqual(preview["count"], 1)
+            with self.assertRaisesRegex(frappe.ValidationError, "trigger changed"):
+                api.retry_failed(first, self.args["expected_modified"])
+            receipt = api.retry_failed(first, preview["revision"])
+            self.assertEqual(receipt["queued"], 1)
+            self.assertEqual(
+                api.retry_failed(first, preview["revision"]), {"queued": 0, "batch": receipt["batch"]}
+            )
+            self.assertEqual(enqueue.call_count, 2)
+        retry = history.progress(receipt["batch"])
+        self.assertEqual(retry["retry_of"], first)
+        self.assertEqual([r["target"] for r in retry["rows"]], self.docs[1:])
+        original = history.progress(first)
+        self.assertEqual(original["counts"], {"Completed": 1, "Failed": 1})
+        self.assertEqual(original["retry_count"], 0)
+        self.assertEqual(original["retry_batch"], receipt["batch"])
+        self.assertEqual(tuple(frappe.allowed_http_methods_for_whitelisted_func[api.retry_failed]), ("POST",))
+
+    def test_retry_native_failure_excludes_cancelled_and_requires_ownership(self):
+        with patch("frappe.enqueue") as enqueue:
+            first = api.enqueue_selection(names=self.docs, **self.args)["batch"]
+            session = frappe.get_doc(doctype="Flow Session", agent=self.trigger.agent).insert(
+                ignore_permissions=True
+            )
+            run = frappe.get_doc(
+                doctype="Flow Run",
+                session=session.name,
+                source="Trigger",
+                status="Failed",
+                error="Test failure",
+            ).insert(ignore_permissions=True)
+            frappe.db.set_value(
+                history.ITEM, {"batch": first, "position": 1}, {"delivery": "Started", "run_name": run.name}
+            )
+            dispatch.cancel_batch(first)
+            frappe.db.set_value(history.BATCH, first, "owner", "other@example.com")
+            with self.assertRaises(frappe.PermissionError):
+                api.retry_failed(first, self.args["expected_modified"])
+            frappe.db.set_value(history.BATCH, first, "owner", frappe.session.user)
+            with (
+                patch.object(history, "_readable_runs", return_value={}),
+                self.assertRaises(frappe.ValidationError),
+            ):
+                api.retry_failed(first, self.args["expected_modified"])
+            enqueue.assert_called_once()
+            retry = api.retry_failed(first, self.args["expected_modified"])
+        self.assertEqual([r["target"] for r in history.progress(retry["batch"])["rows"]], self.docs[:1])
+
     def test_failed_start_survives_worker_rollback(self):
         with patch("frappe.enqueue"):
             batch = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]

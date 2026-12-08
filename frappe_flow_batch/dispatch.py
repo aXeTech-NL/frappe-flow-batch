@@ -10,13 +10,37 @@ from .flow_batch.doctype.flow_batch_settings.flow_batch_settings import SETTINGS
 TERMINAL = {"Completed", "Denied", "Failed"}
 
 
+def _lock_admission():
+    frappe.db.get_value("DocType", SETTINGS, "name", for_update=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_batch(batch: str):
+    """Cancel unreserved work only. Never interrupt a session or free an uncertain slot."""
+    doc = history.owned_batch(batch)
+    _lock_admission()
+    # The same gate guards Waiting -> Starting. A repeated request is a no-op;
+    # legacy RQ jobs also check delivery under a row lock before moving Queued -> Waiting.
+    frappe.db.set_value(
+        history.ITEM,
+        {
+            "batch": doc.name,
+            "delivery": ["in", ["Waiting", "Queued"]],
+            "slot_held": 0,
+            "run_name": ["is", "not set"],
+        },
+        "delivery",
+        "Cancelled",
+    )
+
+
 def claim_one():
     """Lock one site-local gate, reclaim finished slots, then reserve one waiting receipt.
 
     Callers commit before contacting Flow. Locking reads see the current reservations even
     when another dispatcher committed while this transaction was waiting for the gate.
     """
-    frappe.db.get_value("DocType", SETTINGS, "name", for_update=True)
+    _lock_admission()
     item = frappe.qb.DocType(history.ITEM)
     held = (
         frappe.qb.from_(item)
@@ -110,7 +134,7 @@ def reserve():
             name = claim_one()
             frappe.db.commit()
             return name
-        except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+        except frappe.QueryDeadlockError, frappe.QueryTimeoutError:
             frappe.db.rollback()
             if attempt == 4:
                 raise
