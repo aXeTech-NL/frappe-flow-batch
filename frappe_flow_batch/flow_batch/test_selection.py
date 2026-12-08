@@ -5,6 +5,7 @@ import frappe
 from frappe.flow.doctype.flow_agent.flow_agent import FlowAgent
 from frappe.flow.triggers import dispatch as dispatch_event
 from frappe.tests import IntegrationTestCase
+from frappe.utils import CallbackManager
 
 from frappe_flow_batch import api, dispatch, history
 from frappe_flow_batch.events import DOC_EVENTS, dispatch_extra
@@ -284,6 +285,73 @@ class TestSelection(IntegrationTestCase):
         frappe.db.set_value("Flow Run", run.name, "status", "Completed")
         self.assertEqual(frappe.db.get_value(history.ITEM, dispatch.claim_one(), "batch"), second)
         self.assertEqual(limits().max_parallel_runs, 1)
+
+    def test_finishing_one_of_two_runs_wakes_dispatch_after_commit(self):
+        settings = frappe.get_doc(SETTINGS)
+        settings.max_parallel_runs = 2
+        settings.save()
+        with patch("frappe.enqueue"):
+            api.enqueue_selection(names=self.docs, **self.args)
+            next_batch = api.enqueue_selection(names=self.docs[:1], **self.args)["batch"]
+        runs = []
+        for _ in range(2):
+            session = frappe.get_doc(doctype="Flow Session", agent=self.trigger.agent).insert(
+                ignore_permissions=True
+            )
+            run = frappe.get_doc(
+                doctype="Flow Run", session=session.name, source="Trigger", status="Running"
+            ).insert(ignore_permissions=True)
+            with patch("frappe.flow.triggers.fire", return_value=run.name):
+                dispatch.start_claimed(dispatch.claim_one())
+            runs.append(run)
+        self.assertIsNone(dispatch.claim_one())
+        # Exercise the native completion path (save), without committing test fixtures.
+        with (
+            patch.object(frappe.db, "after_commit", CallbackManager()) as callbacks,
+            patch("frappe.enqueue") as enqueue,
+        ):
+            runs[0].status = "Completed"
+            runs[0].save()
+            enqueue.assert_not_called()
+            callbacks.run()
+            enqueue.assert_called_once_with("frappe_flow_batch.dispatch.dispatch")
+            runs[0].save()  # a later transcript sync must not wake it again
+            callbacks.run()
+            enqueue.assert_called_once()
+        self.assertEqual(frappe.db.get_value(history.ITEM, dispatch.claim_one(), "batch"), next_batch)
+        self.assertEqual(frappe.db.get_value(history.ITEM, {"run_name": runs[1].name}, "slot_held"), 1)
+        self.assertIsNone(dispatch.claim_one())
+
+    def test_completion_wake_skips_untracked_and_paused_runs(self):
+        session = frappe.get_doc(doctype="Flow Session", agent=self.trigger.agent).insert(
+            ignore_permissions=True
+        )
+        run = frappe.get_doc(
+            doctype="Flow Run", session=session.name, source="Trigger", status="Running"
+        ).insert(ignore_permissions=True)
+        with (
+            patch.object(frappe.db, "after_commit", CallbackManager()) as callbacks,
+            patch("frappe.enqueue") as enqueue,
+        ):
+            untracked = frappe.get_doc(
+                doctype="Flow Run", session=session.name, source="Trigger", status="Failed", error="test"
+            ).insert(ignore_permissions=True)
+            callbacks.run()
+            self.assertFalse(frappe.db.exists(history.ITEM, {"run_name": untracked.name}))
+            batch = history.record_selection(
+                "ToDo", self.trigger.name, self.docs[:1], self.args["expected_modified"]
+            )
+            frappe.db.set_value(
+                history.ITEM, {"batch": batch}, {"delivery": "Started", "slot_held": 1, "run_name": run.name}
+            )
+            run.status, run.questions = "Paused", '[{"question":"continue?"}]'
+            run.save()
+            callbacks.run()
+            enqueue.assert_not_called()
+            run.status = "Denied"
+            run.save()
+            callbacks.run()
+            enqueue.assert_called_once_with("frappe_flow_batch.dispatch.dispatch")
 
     def test_reject_entire_invalid_selection(self):
         with patch("frappe.enqueue") as enqueue:
