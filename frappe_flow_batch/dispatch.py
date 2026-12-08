@@ -1,13 +1,32 @@
 """Site-wide admission control for manual batch runs. No worker waits for an agent."""
 
+from functools import partial
 from time import monotonic, sleep
 
 import frappe
+from redis.exceptions import RedisError
 
 from . import api, history
 from .flow_batch.doctype.flow_batch_settings.flow_batch_settings import SETTINGS, limits
 
 TERMINAL = {"Completed", "Denied", "Failed"}
+
+
+def on_run_update(doc, method=None):
+    """Flow records a finished turn with Flow Run.save(); a pause still occupies a slot."""
+    if doc.source == "Trigger" and doc.status in TERMINAL and doc.has_value_changed("status"):
+        frappe.db.after_commit.add(partial(_wake_if_reserved, doc.name))
+
+
+def _wake_if_reserved(run_name):
+    # Inspect the committed receipt, not the callback's pre-sync DB snapshot. No
+    # slot is released here: the normal dispatcher owns admission under its gate.
+    if frappe.db.exists(history.ITEM, {"slot_held": 1, "run_name": run_name}):
+        try:
+            frappe.enqueue("frappe_flow_batch.dispatch.dispatch")
+        except RedisError, frappe.QueueOverloaded:
+            # Completion is already durable; the scheduler can pick up the backlog.
+            frappe.logger().warning("Could not queue Flow Batch refill for %s", run_name, exc_info=True)
 
 
 def _lock_admission():

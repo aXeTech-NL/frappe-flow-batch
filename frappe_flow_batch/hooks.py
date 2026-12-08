@@ -22,8 +22,9 @@ extend_bootinfo = "frappe_flow_batch.api.boot_session"
 doctype_js = {"Flow Trigger": "public/js/flow_trigger.js"}
 extend_doctype_class = {"Flow Trigger": ["frappe_flow_batch.events.FlowTriggerEventsMixin"]}
 doc_events = {
+    "Flow Run": {"on_update": "frappe_flow_batch.dispatch.on_run_update"},
     "*": {
         event: "frappe_flow_batch.events.dispatch_extra"
         for event in ("after_insert", "on_update", "on_submit", "on_cancel", "on_trash")
-    }
+    },
 }
