@@ -48,11 +48,10 @@ index fcf29b5..faf0a05 100644
  							{{ __("Flow is in beta and can make mistakes") }}
  						</p>
  					</template>
-@@ -165,6 +172,7 @@ import { createPage } from "../page.js";
+@@ -165,5 +172,6 @@ import { createPage } from "../page.js";
  import { askedSession, inPanel, panelHost } from "../panel.js";
  import RecordPage from "../pages/RecordPage.vue";
  import BatchPage from "../pages/BatchPage.vue";
 +import BatchSidebar from "../pages/BatchSidebar.vue";
  import { FORMS } from "../pages/pages.js";
  import FlowSettings from "../settings/FlowSettings.vue";
- import { SPECS } from "../settings/specs.js";

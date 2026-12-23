@@ -26,30 +26,25 @@ index c713965..0f62fae 100644
  					</template>
  				</ChatHeader>
  				<MessageList
-@@ -160,6 +164,7 @@ import { connectSocket } from "../api/socket.js";
+@@ -160,5 +164,6 @@ import { connectSocket } from "../api/socket.js";
  import { createPage } from "../page.js";
  import { askedSession, inPanel, panelHost } from "../panel.js";
  import RecordPage from "../pages/RecordPage.vue";
 +import BatchPage from "../pages/BatchPage.vue";
  import { FORMS } from "../pages/pages.js";
  import FlowSettings from "../settings/FlowSettings.vue";
- import { SPECS } from "../settings/specs.js";
-@@ -378,6 +383,7 @@ const plusLists = computed(() =>
- const forms = computed(() => FORMS.filter((item) => page.can(SPECS[item.key].doctype, "read")));
+@@ -379,5 +384,6 @@
  const pageKind = computed(() => {
  	const { kind } = route.params;
 +	if (kind === 'batches' && page.state.boot.batch_history) return kind;
  	return forms.value.some((item) => item.key === kind) ? kind : null;
  });
  watch(
-@@ -423,6 +429,7 @@ watch(
+@@ -423,3 +429,4 @@ watch(
  	() => {
  		if (!pageKind.value) return store.state.session?.title;
++		if (pageKind.value === 'batches') return route.params.record || __('My batches');
  		const { record } = route.params;
-+		if (pageKind.value === 'batches') return record || __('My batches');
- 		return record === "new" ? __("New {0}", [SPECS[pageKind.value].singular]) : record;
- 	},
- 	(title) => {
 diff --git a/flow/frontend/src/router.js b/flow/frontend/src/router.js
 index 6b5cd7a..5bf2f2f 100644
 --- a/flow/frontend/src/router.js

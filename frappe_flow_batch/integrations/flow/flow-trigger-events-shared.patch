@@ -1,0 +1,92 @@
+diff --git a/flow/build-islands.mjs b/flow/build-islands.mjs
+--- a/flow/build-islands.mjs
++++ b/flow/build-islands.mjs
+@@ -13,5 +13,7 @@ const sourceImports = {
+ 	enforce: "pre",
+ 	resolveId(source, importer) {
++		if (source === "@framework/ui/FlowSettings")
++			return fileURLToPath(new URL("./ui/src/components/FlowSettings/index.ts", import.meta.url));
+ 		if (source.startsWith("frappe-ui/src/"))
+ 			return this.resolve(frappeUISource + source.slice("frappe-ui/src".length), importer, {
+ 				skipSelf: true,
+diff --git a/flow/ui/src/components/FlowSettings/FieldControl.vue b/flow/ui/src/components/FlowSettings/FieldControl.vue
+--- a/flow/ui/src/components/FlowSettings/FieldControl.vue
++++ b/flow/ui/src/components/FlowSettings/FieldControl.vue
+@@ -115,5 +115,17 @@
+ 	</FormControl>
+ 
++	<FormControl
++		v-else-if="field.name === 'doc_event' && page.state.boot.batch_events"
++		type="multiselect"
++		:variant="variant"
++		:label="field.label"
++		:description="__('Select Manual alone to run only from Desk, or combine it with lifecycle events.')"
++		:options="triggerOptions"
++		:model-value="triggerEvents"
++		:disabled="disabled"
++		@update:model-value="setTriggerEvents"
++	/>
++
+ 	<FormControl
+ 		v-else-if="field.type === 'select'"
+ 		type="select"
+@@ -212,3 +224,20 @@ const props = defineProps({
+ const page = useFlowSettingsHost();
++const triggerOptions = computed(() => [
++	{ label: __("Manual"), value: "manual" },
++	...(props.field.options ?? []).map(value => typeof value === "string" ? { label: value, value } : value),
++]);
++const triggerEvents = computed(() => [
++	...(props.doc.custom_flow_batch_allow_manual ? ["manual"] : []),
++	String(props.doc.doc_event || ""),
++	...String(props.doc.custom_flow_batch_extra_events || "").split(","),
++].filter(Boolean));
++
++function setTriggerEvents(values: string[] | null) {
++	if (props.disabled) return;
++	const events = (values ?? []).filter(value => value !== "manual");
++	props.doc.doc_event = events.shift() || "";
++	props.doc.custom_flow_batch_extra_events = events.join(",");
++	props.doc.custom_flow_batch_allow_manual = Number((values ?? []).includes("manual"));
++}
+ 
+ // numbers read with separators; everything else as it is
+diff --git a/flow/ui/src/components/FlowSettings/records.ts b/flow/ui/src/components/FlowSettings/records.ts
+--- a/flow/ui/src/components/FlowSettings/records.ts
++++ b/flow/ui/src/components/FlowSettings/records.ts
+@@ -32,3 +32,6 @@ export function useRecordList(
+ 	const page = useFlowSettingsHost();
++	const listFields = [...(spec.listFields ?? [])];
++	if (spec.doctype === "Flow Trigger" && page.state.boot.batch_events)
++		listFields.push("custom_flow_batch_allow_manual", "custom_flow_batch_extra_events");
+ 	const debouncedQuery = refDebounced(query, 300);
+ 	const hasEnabled = spec.fields.some((field) => field.name === "enabled");
+@@ -63,3 +66,3 @@ export function useRecordList(
+ 				doctype: spec.doctype,
+-				fields: hasEnabled ? [...(spec.listFields ?? []), "enabled"] : spec.listFields,
++				fields: hasEnabled ? [...listFields, "enabled"] : listFields,
+ 				filters: allFilters(),
+@@ -222,3 +225,7 @@ export function useRecord(
+ 				);
+-			else adopt(newDoc(props.spec));
++			else {
++				const blank = newDoc(props.spec);
++				if (blank.doctype === "Flow Trigger" && page.state.boot.batch_events) blank.doc_event = "";
++				adopt(blank);
++			}
+ 		} catch (err) {
+diff --git a/flow/ui/src/components/FlowSettings/specs.ts b/flow/ui/src/components/FlowSettings/specs.ts
+--- a/flow/ui/src/components/FlowSettings/specs.ts
++++ b/flow/ui/src/components/FlowSettings/specs.ts
+@@ -526,3 +526,3 @@ export function getSpecs(): Record<string, Spec> {
+ 					? `${doc.agent} · ${doc.cron_expression}`
+-					: `${doc.agent} · ${doc.target_doctype} ${doc.doc_event}`,
++					: `${doc.agent} · ${doc.target_doctype} ${[doc.custom_flow_batch_allow_manual && __("Manual"), doc.doc_event, doc.custom_flow_batch_extra_events].filter(Boolean).join(", ")}`,
+ 			fields: [
+diff --git a/flow/ui/src/components/FlowSettings/host.ts b/flow/ui/src/components/FlowSettings/host.ts
+--- a/flow/ui/src/components/FlowSettings/host.ts
++++ b/flow/ui/src/components/FlowSettings/host.ts
+@@ -6,2 +6,3 @@
+ export interface FlowBoot {
++	batch_events?: boolean;
+ 	permissions?: Record<string, string[]>;
